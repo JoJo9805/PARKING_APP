@@ -12,6 +12,8 @@ import {
   CheckCircle2,
   AlertTriangle,
   X,
+  Radio,
+  ExternalLink,
 } from "lucide-react";
 import { AuthProvider, useAuth } from "./auth/AuthContext";
 import { AdminGuard } from "./auth/AdminGuard";
@@ -31,6 +33,7 @@ import { SessionsTab } from "./pages/SessionsTab";
 import { ReservationsTab } from "./pages/ReservationsTab";
 import { PricingConfigTab } from "./pages/PricingConfigTab";
 import { DevicesTab } from "./pages/DevicesTab";
+import { SimulatorPage } from "./pages/SimulatorPage";
 import { ManualGateModal } from "./components/ManualGateModal";
 
 type Tab =
@@ -116,18 +119,32 @@ function DashboardContent() {
           })}
         </nav>
 
-        {/* Trạng thái bãi live */}
-        <div className="p-4 border-t border-slate-800 text-xs text-slate-400">
-          <div className="flex items-center justify-between mb-1">
-            <span>Trạm Live:</span>
-            <span className="text-emerald-400 font-mono font-bold">lot_live_01</span>
-          </div>
-          <div className="flex items-center justify-between">
-            <span>Thiết bị:</span>
-            <span className={`flex items-center font-medium ${isGateOnline ? "text-emerald-400" : "text-rose-400"}`}>
-              <span className={`w-2 h-2 rounded-full inline-block mr-1.5 ${isGateOnline ? "bg-emerald-500" : "bg-rose-500"}`}></span>
-              ESP32_PARKING_01
+        {/* Trạng thái bãi live & mở web giả lập */}
+        <div className="p-4 border-t border-slate-800 space-y-3 text-xs text-slate-400">
+          <button
+            type="button"
+            onClick={() => window.open(`${window.location.pathname}?sim=1`, "_blank")}
+            className="w-full flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-bold transition"
+          >
+            <span className="flex items-center space-x-2">
+              <Radio className="w-4 h-4" />
+              <span>Mở Web Giả lập Bãi đỗ</span>
             </span>
+            <ExternalLink className="w-3.5 h-3.5" />
+          </button>
+
+          <div className="space-y-1">
+            <div className="flex items-center justify-between">
+              <span>Trạm Live:</span>
+              <span className="text-emerald-400 font-mono font-bold">lot_live_01</span>
+            </div>
+            <div className="flex items-center justify-between">
+              <span>Thiết bị:</span>
+              <span className={`flex items-center font-medium ${isGateOnline ? "text-emerald-400" : "text-rose-400"}`}>
+                <span className={`w-2 h-2 rounded-full inline-block mr-1.5 ${isGateOnline ? "bg-emerald-500" : "bg-rose-500"}`}></span>
+                ESP32_PARKING_01
+              </span>
+            </div>
           </div>
         </div>
       </aside>
@@ -291,10 +308,14 @@ function DashboardContent() {
 }
 
 export default function App() {
+  const isSimulatorWindow =
+    typeof window !== "undefined" &&
+    new URLSearchParams(window.location.search).get("sim") === "1";
+
   return (
     <AuthProvider>
       <AdminGuard>
-        <DashboardContent />
+        {isSimulatorWindow ? <SimulatorPage /> : <DashboardContent />}
       </AdminGuard>
     </AuthProvider>
   );

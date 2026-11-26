@@ -137,9 +137,9 @@ export function RealtimeMonitorTab({ lot, slots }: Props) {
                       <span className="inline-block bg-amber-500 text-white text-xs font-bold px-4 py-1.5 rounded-full shadow-sm">
                         ĐÃ ĐƯỢC GIỮ CHỖ
                       </span>
-                      <p className="text-xs text-amber-900 font-semibold mt-2">Cọc: 5.000đ (Tối đa 15p)</p>
+                      <p className="text-xs text-amber-900 font-semibold mt-2">Giữ chỗ miễn phí (Tối đa 15p)</p>
                       {s.reservationId && (
-                        <p className="text-[11px] text-slate-500 mt-0.5 font-mono">Mã cọc: #{s.reservationId.slice(-6)}</p>
+                        <p className="text-[11px] text-slate-500 mt-0.5 font-mono">Mã giữ chỗ: #{s.reservationId.slice(-6)}</p>
                       )}
                     </div>
                   )}
