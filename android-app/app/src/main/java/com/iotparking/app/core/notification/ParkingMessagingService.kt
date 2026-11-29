@@ -52,11 +52,27 @@ class ParkingMessagingService : FirebaseMessagingService() {
         when (type) {
             "VEHICLE_ENTERED" -> handleVehicleEntered(data)
             "VEHICLE_EXITED" -> handleVehicleExited(data)
+            "RESERVATION_CREATED", "RESERVATION_CANCELLED" -> handleReservationChanged(data)
             "RESERVATION_EXPIRING" -> handleReservationExpiring(data)
             "RESERVATION_EXPIRED" -> handleReservationExpired(data)
             "PLANNED_DURATION_NEAR" -> handlePlannedDurationNear(data)
             "WALLET_CHANGED" -> handleWalletChanged(data)
         }
+    }
+
+    private fun handleReservationChanged(data: Map<String, String>) {
+        val eventId = data["eventId"] ?: data["reservationId"] ?: return
+        val notification = NotificationCompat.Builder(this, NotificationChannels.RESERVATION)
+            .setSmallIcon(R.drawable.ic_notification)
+            .setContentTitle(data["title"].orEmpty())
+            .setContentText(data["body"].orEmpty())
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setAutoCancel(true)
+            .build()
+
+        try {
+            NotificationManagerCompat.from(this).notify(eventId.hashCode(), notification)
+        } catch (_: SecurityException) { }
     }
 
     private fun handleVehicleEntered(data: Map<String, String>) {

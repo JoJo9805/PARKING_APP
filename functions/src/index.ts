@@ -31,9 +31,12 @@ export {
 // 2. Firestore Triggers
 export { onGateEventCreated } from "./triggers/onGateEvent";
 export { onSlotUpdated } from "./triggers/onSlotUpdate";
+export { onOutboxCreated } from "./triggers/onOutboxCreated";
 
 // 3. Scheduled Cronjobs
 export { reservationCron } from "./scheduled/reservationCron";
 export { reminderCron } from "./scheduled/reminderCron";
 export { mockLotsCron } from "./scheduled/mockLotsCron";
+export { outboxCron } from "./scheduled/outboxCron";
+export { reservationReconciliationCron } from "./scheduled/reservationReconciliationCron";
 

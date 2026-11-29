@@ -2,6 +2,7 @@ import {
   nextReservationVersion,
   slotHasReservationFence,
 } from "../src/domain/reservationFence";
+import { reservationRequestDocumentId } from "../src/domain/reservationGuards";
 
 describe("reservation fencing", () => {
   it("allows exactly one concurrent claimant to retain the final slot", async () => {
@@ -46,5 +47,13 @@ describe("reservation fencing", () => {
       { status: "reserved", reservationId: "legacy", reservationVersion: 4 },
       { reservationId: "legacy" }
     )).toBe(false);
+  });
+
+  it("scopes idempotency request documents by user and request key", () => {
+    const first = reservationRequestDocumentId("user-a", "request-1");
+
+    expect(reservationRequestDocumentId("user-a", "request-1")).toBe(first);
+    expect(reservationRequestDocumentId("user-b", "request-1")).not.toBe(first);
+    expect(reservationRequestDocumentId("user-a", "request-2")).not.toBe(first);
   });
 });

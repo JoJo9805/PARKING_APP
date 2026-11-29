@@ -5,6 +5,8 @@ export interface FcmPayloadData {
   type:
     | "VEHICLE_ENTERED"
     | "VEHICLE_EXITED"
+    | "RESERVATION_CREATED"
+    | "RESERVATION_CANCELLED"
     | "RESERVATION_EXPIRING"
     | "RESERVATION_EXPIRED"
     | "PLANNED_DURATION_NEAR"
@@ -22,12 +24,15 @@ export class FcmService {
   public static async sendDataOnly(
     uid: string,
     data: FcmPayloadData,
-    inboxRecord?: { title: string; body: string; refId?: string }
+    inboxRecord?: { title: string; body: string; refId?: string },
+    eventId?: string
   ): Promise<void> {
     const db = admin.firestore();
     const userDoc = await db.collection("users").doc(uid).get();
 
-    if (!userDoc.exists) return;
+    if (!userDoc.exists) {
+      throw new Error(`Cannot dispatch notification: user ${uid} does not exist.`);
+    }
     const userData = userDoc.data() || {};
     const tokens: string[] = userData.fcmTokens || [];
 
@@ -39,11 +44,24 @@ export class FcmService {
 
     // 1. Lưu vào inbox users/{uid}/notifications
     if (inboxRecord) {
-      await db
-        .collection("users")
-        .doc(uid)
-        .collection("notifications")
-        .add({
+      const notificationsRef = db.collection("users").doc(uid).collection("notifications");
+      if (eventId) {
+        const notificationRef = notificationsRef.doc(eventId);
+        await db.runTransaction(async transaction => {
+          const existing = await transaction.get(notificationRef);
+          if (existing.exists) return;
+          transaction.create(notificationRef, {
+            type: data.type,
+            eventId,
+            title: inboxRecord.title,
+            body: inboxRecord.body,
+            refId: inboxRecord.refId || "",
+            read: false,
+            createdAt: FieldValue.serverTimestamp(),
+          });
+        });
+      } else {
+        await notificationsRef.add({
           type: data.type,
           title: inboxRecord.title,
           body: inboxRecord.body,
@@ -51,6 +69,7 @@ export class FcmService {
           read: false,
           createdAt: FieldValue.serverTimestamp(),
         });
+      }
     }
 
     if (!tokens || tokens.length === 0) return;
@@ -87,6 +106,11 @@ export class FcmService {
         .update({
           fcmTokens: FieldValue.arrayRemove(...deadTokens),
         });
+    }
+
+    const retryableFailureCount = response.failureCount - deadTokens.length;
+    if (retryableFailureCount > 0) {
+      throw new Error(`FCM delivery failed for ${retryableFailureCount} token(s).`);
     }
   }
 }

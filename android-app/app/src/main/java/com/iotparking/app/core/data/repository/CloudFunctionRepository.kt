@@ -42,11 +42,13 @@ class CloudFunctionRepository @Inject constructor(
     suspend fun createReservation(
         lotId: String,
         slotId: String?,
-        plateNormalized: String
+        plateNormalized: String,
+        requestId: String
     ): Result<Map<String, Any?>> {
         val payload = hashMapOf(
             "lotId" to lotId,
-            "plateNormalized" to plateNormalized
+            "plateNormalized" to plateNormalized,
+            "requestId" to requestId
         )
         if (slotId != null) payload["slotId"] = slotId
 

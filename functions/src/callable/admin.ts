@@ -7,7 +7,13 @@ import {
   nextReservationVersion,
   slotHasReservationFence,
 } from "../domain/reservationFence";
+import {
+  guardHasReservationFence,
+  guardPointsToActiveReservation,
+  reservationGuardIds,
+} from "../domain/reservationGuards";
 import { SessionService } from "../domain/sessionService";
+import { enqueueNotification } from "../services/outboxService";
 import { assertAdmin } from "./_auth";
 
 /**
@@ -481,6 +487,13 @@ export const adminCreateReservation = onCall({ region: REGION }, async (request)
       throw new HttpsError("not-found", `Không tìm thấy bãi đỗ ${targetLotId}.`);
     }
     const lotName = lotDoc.data()?.name || "Bãi Live ESP32";
+    const guardIds = reservationGuardIds(linkedUid || "", normalized);
+    const plateGuardRef = db.collection("reservationGuards").doc(guardIds.plate);
+    const plateGuard = await transaction.get(plateGuardRef);
+    const userGuardRef = linkedUid
+      ? db.collection("reservationGuards").doc(guardIds.user)
+      : null;
+    const userGuard = userGuardRef ? await transaction.get(userGuardRef) : null;
 
     // Chống trùng giữ chỗ hoặc xe đang đỗ active
     const dupResQuery = db
@@ -496,6 +509,16 @@ export const adminCreateReservation = onCall({ region: REGION }, async (request)
         `Biển số ${formattedDisplay} đang có lượt giữ chỗ hoạt động tại ô ${existingSlot}.`
       );
     }
+    const activeUserReservations = linkedUid
+      ? await transaction.get(db.collection("reservations")
+        .where("uid", "==", linkedUid).where("status", "==", "active").limit(1))
+      : null;
+    if (activeUserReservations && !activeUserReservations.empty) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Chủ xe đang có một lượt giữ chỗ hoạt động."
+      );
+    }
 
     const activeSessQuery = db
       .collection("sessions")
@@ -507,6 +530,30 @@ export const adminCreateReservation = onCall({ region: REGION }, async (request)
       throw new HttpsError(
         "failed-precondition",
         `Xe biển số ${formattedDisplay} hiện đang đỗ trong bãi.`
+      );
+    }
+    const activeUserSessions = linkedUid
+      ? await transaction.get(db.collection("sessions")
+        .where("uid", "==", linkedUid).where("status", "==", "active").limit(1))
+      : null;
+    if (activeUserSessions && !activeUserSessions.empty) {
+      throw new HttpsError(
+        "failed-precondition",
+        "Chủ xe hiện đang có phiên đỗ trong bãi."
+      );
+    }
+    const plateGuardIsActive = await guardPointsToActiveReservation(
+      transaction, plateGuard.data(), { scope: "plate", value: normalized }
+    );
+    const userGuardIsActive = linkedUid && userGuard
+      ? await guardPointsToActiveReservation(
+        transaction, userGuard.data(), { scope: "user", value: linkedUid }
+      )
+      : false;
+    if (plateGuardIsActive || userGuardIsActive) {
+      throw new HttpsError(
+        "failed-precondition",
+        `Biển số ${formattedDisplay} hoặc chủ xe đang có lượt giữ chỗ hoạt động.`
       );
     }
 
@@ -576,6 +623,45 @@ export const adminCreateReservation = onCall({ region: REGION }, async (request)
       reservationVersion,
       updatedAt: FieldValue.serverTimestamp(),
     });
+    const guard = {
+      reservationId: resRef.id,
+      reservationVersion,
+      updatedAt: FieldValue.serverTimestamp(),
+    };
+    transaction.set(plateGuardRef, { ...guard, scope: "plate", plate: normalized });
+    if (userGuardRef && linkedUid) {
+      transaction.set(userGuardRef, { ...guard, scope: "user", uid: linkedUid });
+    }
+    transaction.set(db.collection("outbox").doc(`reservation-created-audit-${resRef.id}`), {
+      kind: "AUDIT",
+      status: "RECORDED",
+      type: "RESERVATION_CREATED",
+      reservationId: resRef.id,
+      uid: linkedUid,
+      lotId: targetLotId,
+      slotId: assignedSlotId,
+      reservationVersion,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    if (linkedUid) {
+      enqueueNotification(transaction, db.collection("outbox").doc(`reservation-created-${resRef.id}`), {
+        uid: linkedUid,
+        data: {
+          type: "RESERVATION_CREATED",
+          reservationId: resRef.id,
+          lotId: targetLotId,
+          lotName,
+          slotCode: assignedSlotId,
+          title: "Đặt chỗ thành công",
+          body: `Bạn đã được giữ chỗ ô ${assignedSlotId} tại ${lotName}.`,
+        },
+        inbox: {
+          title: "Đặt chỗ thành công",
+          body: `Bạn đã được giữ chỗ ô ${assignedSlotId} tại ${lotName}.`,
+          refId: resRef.id,
+        },
+      });
+    }
   });
 
   return {
@@ -630,6 +716,14 @@ export const adminCancelReservation = onCall({ region: REGION }, async (request)
         ? db.collection("lots").doc(data.lotId).collection("slots").doc(data.slotId)
         : null;
     const slotDoc = slotRef ? await transaction.get(slotRef) : null;
+    const guardIds = reservationGuardIds(String(uid || ""), String(data.plate || ""));
+    const userGuardRef = uid
+      ? db.collection("reservationGuards").doc(guardIds.user)
+      : null;
+    const plateGuardRef = db.collection("reservationGuards").doc(guardIds.plate);
+    const userGuard = userGuardRef ? await transaction.get(userGuardRef) : null;
+    const plateGuard = await transaction.get(plateGuardRef);
+    const fence = { reservationId, reservationVersion: data.reservationVersion };
 
     let newBalance = 0;
     if (shouldRefund && userRef && userDoc && userDoc.exists) {
@@ -669,6 +763,42 @@ export const adminCancelReservation = onCall({ region: REGION }, async (request)
           updatedAt: FieldValue.serverTimestamp(),
         });
       }
+    }
+    if (userGuardRef && guardHasReservationFence(userGuard?.data(), fence)) {
+      transaction.delete(userGuardRef);
+    }
+    if (guardHasReservationFence(plateGuard.data(), fence)) {
+      transaction.delete(plateGuardRef);
+    }
+    transaction.set(db.collection("outbox").doc(`reservation-cancelled-audit-${reservationId}`), {
+      kind: "AUDIT",
+      status: "RECORDED",
+      type: "RESERVATION_CANCELLED",
+      reservationId,
+      uid: uid || null,
+      lotId: data.lotId || null,
+      slotId: data.slotId || null,
+      reservationVersion: data.reservationVersion,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    if (uid) {
+      enqueueNotification(transaction, db.collection("outbox").doc(`reservation-cancelled-${reservationId}`), {
+        uid,
+        data: {
+          type: "RESERVATION_CANCELLED",
+          reservationId,
+          lotId: String(data.lotId || ""),
+          lotName: String(data.lotName || "Bãi đỗ xe"),
+          slotCode: String(data.slotId || ""),
+          title: "Đã hủy đặt chỗ",
+          body: `Lượt giữ chỗ ô ${data.slotId || ""} tại ${data.lotName || "bãi đỗ xe"} đã được hủy.`,
+        },
+        inbox: {
+          title: "Đã hủy đặt chỗ",
+          body: `Lượt giữ chỗ ô ${data.slotId || ""} tại ${data.lotName || "bãi đỗ xe"} đã được hủy.`,
+          refId: reservationId,
+        },
+      });
     }
   });
 

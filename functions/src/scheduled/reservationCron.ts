@@ -2,8 +2,10 @@ import { onSchedule } from "firebase-functions/v2/scheduler";
 import * as admin from "firebase-admin";
 import { FieldValue } from "firebase-admin/firestore";
 import { REGION } from "../config";
-import { FcmService } from "../services/fcmService";
 import { slotHasReservationFence } from "../domain/reservationFence";
+import { guardHasReservationFence, reservationGuardIds } from "../domain/reservationGuards";
+import { enqueueNotification } from "../services/outboxService";
+import { FcmService } from "../services/fcmService";
 
 export const reservationCron = onSchedule(
   {
@@ -34,7 +36,7 @@ export const reservationCron = onSchedule(
       if (nowMs >= expiresAtMs) {
         // Scheduler executions can overlap with cancellation/entry flows. Read
         // the latest reservation and slot in one transaction before releasing.
-        const expired = await db.runTransaction(async (transaction) => {
+        await db.runTransaction(async (transaction) => {
           const currentReservation = await transaction.get(doc.ref);
           if (!currentReservation.exists) return null;
           const current = currentReservation.data() || {};
@@ -46,6 +48,12 @@ export const reservationCron = onSchedule(
             ? db.collection("lots").doc(current.lotId).collection("slots").doc(current.slotId)
             : null;
           const slotDoc = slotRef ? await transaction.get(slotRef) : null;
+          const guardIds = current.uid && current.plate ? reservationGuardIds(current.uid, current.plate) : null;
+          const userGuardRef = guardIds ? db.collection("reservationGuards").doc(guardIds.user) : null;
+          const plateGuardRef = guardIds ? db.collection("reservationGuards").doc(guardIds.plate) : null;
+          const userGuard = userGuardRef ? await transaction.get(userGuardRef) : null;
+          const plateGuard = plateGuardRef ? await transaction.get(plateGuardRef) : null;
+          const fence = { reservationId: doc.id, reservationVersion: current.reservationVersion };
 
           transaction.update(doc.ref, {
             status: "expired",
@@ -53,41 +61,43 @@ export const reservationCron = onSchedule(
             expiredAt: FieldValue.serverTimestamp(),
           });
 
-          if (slotRef && slotDoc?.exists && slotHasReservationFence(slotDoc.data() || {}, {
-            reservationId: doc.id,
-            reservationVersion: current.reservationVersion,
-          })) {
+          if (slotRef && slotDoc?.exists && slotHasReservationFence(slotDoc.data() || {}, fence)) {
             transaction.update(slotRef, {
               status: "available",
               reservationId: null,
               updatedAt: FieldValue.serverTimestamp(),
             });
           }
-
-          return {
-            uid: current.uid as string | undefined,
-            lotName: (current.lotName as string | undefined) || "Bãi đỗ xe",
-            slotCode: (current.slotId as string | undefined) || "",
-          };
+          if (userGuardRef && guardHasReservationFence(userGuard?.data(), fence)) transaction.delete(userGuardRef);
+          if (plateGuardRef && guardHasReservationFence(plateGuard?.data(), fence)) transaction.delete(plateGuardRef);
+          if (current.uid) {
+            const lotName = current.lotName || "Bãi đỗ xe";
+            const slotCode = current.slotId || "";
+            enqueueNotification(transaction, db.collection("outbox").doc(`reservation-expired-${doc.id}`), {
+              uid: current.uid,
+              data: {
+                type: "RESERVATION_EXPIRED", reservationId: doc.id,
+                lotName,
+                slotCode,
+                depositForfeited: String(hasHeldDeposit ? Number(current.depositAmount || 0) : 0),
+              },
+              inbox: {
+                title: "Hết hạn giữ chỗ",
+                body: `Lượt giữ chỗ ô ${slotCode} tại ${lotName} đã hết hạn và ô đỗ đã được giải phóng.`,
+                refId: doc.id,
+              },
+            });
+          }
+          transaction.set(db.collection("outbox").doc(`reservation-expired-audit-${doc.id}`), {
+            kind: "AUDIT", status: "RECORDED", type: "RESERVATION_EXPIRED", reservationId: doc.id,
+            uid: current.uid || null,
+            lotId: current.lotId || null,
+            slotId: current.slotId || null,
+            reservationVersion: current.reservationVersion,
+            createdAt: FieldValue.serverTimestamp(),
+          });
+          return true;
         });
-
-        if (expired?.uid) {
-          await FcmService.sendDataOnly(
-            expired.uid,
-            {
-              type: "RESERVATION_EXPIRED",
-              reservationId: doc.id,
-              lotName: expired.lotName,
-              slotCode: expired.slotCode,
-              depositForfeited: "0",
-            },
-            {
-              title: "Hết hạn giữ chỗ",
-              body: `Lượt giữ chỗ ô ${expired.slotCode} tại ${expired.lotName} đã hết hạn và ô đỗ đã được giải phóng.`,
-              refId: doc.id,
-            }
-          );
-        }
       }
       // 2. Nhắc trước 5 phút khi sắp hết hạn
       else if (expiresAtMs - nowMs <= fiveMinutesMs && !data.remindedExpiring) {

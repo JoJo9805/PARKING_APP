@@ -10,6 +10,11 @@ type SlotReservationState = {
   reservationVersion?: unknown;
 };
 
+type ReservationFenceState = {
+  reservationId?: unknown;
+  reservationVersion?: unknown;
+};
+
 /** Keep the counter when a slot is freed so every later lease is newer. */
 export function nextReservationVersion(slot: SlotReservationState): number {
   const current = Number(slot.reservationVersion);
@@ -25,9 +30,13 @@ export function slotHasReservationFence(
   slot: SlotReservationState,
   fence: Partial<ReservationFence>
 ): boolean {
-  return (
-    slot.status === "reserved" &&
-    slot.reservationId === fence.reservationId &&
-    slot.reservationVersion === fence.reservationVersion
-  );
+  return slot.status === "reserved" && hasReservationFence(slot, fence);
+}
+
+export function hasReservationFence(
+  state: ReservationFenceState,
+  fence: Partial<ReservationFence>
+): boolean {
+  return state.reservationId === fence.reservationId &&
+    state.reservationVersion === fence.reservationVersion;
 }

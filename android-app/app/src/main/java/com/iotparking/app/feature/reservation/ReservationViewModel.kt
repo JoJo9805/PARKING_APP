@@ -24,6 +24,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.UUID
 import javax.inject.Inject
 
 data class ReservationUiState(
@@ -59,6 +60,12 @@ class ReservationViewModel @Inject constructor(
     private val lotId: String? = savedStateHandle["lotId"]
     private val slotIdArg: String? = savedStateHandle["slotId"]
     private val reservationId: String? = savedStateHandle["reservationId"]
+    private var pendingRequestFingerprint: String?
+        get() = savedStateHandle["pendingReservationRequestFingerprint"]
+        set(value) { savedStateHandle["pendingReservationRequestFingerprint"] = value }
+    private var pendingRequestId: String?
+        get() = savedStateHandle["pendingReservationRequestId"]
+        set(value) { savedStateHandle["pendingReservationRequestId"] = value }
 
     private val _uiState = MutableStateFlow(
         ReservationUiState(autoAssignSlot = (slotIdArg == "auto"))
@@ -199,11 +206,34 @@ class ReservationViewModel @Inject constructor(
         viewModelScope.launch {
             _uiState.update { it.copy(isLoading = true, errorMessage = null) }
             val slotId = if (state.autoAssignSlot) null else state.selectedSlot?.id
-            val result = reservationRepository.createReservation(lot.id, slotId, vehicle.plateNormalized)
+            val requestFingerprint = listOf(lot.id, slotId.orEmpty(), vehicle.plateNormalized)
+                .joinToString(separator = "\u0000")
+            if (pendingRequestFingerprint != requestFingerprint || pendingRequestId == null) {
+                pendingRequestFingerprint = requestFingerprint
+                pendingRequestId = UUID.randomUUID().toString()
+            }
+            val requestId = checkNotNull(pendingRequestId)
+            val result = reservationRepository.createReservation(
+                lot.id,
+                slotId,
+                vehicle.plateNormalized,
+                requestId
+            )
 
             if (result.isSuccess) {
                 val data = result.getOrNull()
                 val resId = data?.get("reservationId") as? String
+                if (resId.isNullOrBlank()) {
+                    _uiState.update {
+                        it.copy(
+                            isLoading = false,
+                            errorMessage = "Phản hồi đặt chỗ không hợp lệ. Vui lòng thử lại."
+                        )
+                    }
+                    return@launch
+                }
+                pendingRequestFingerprint = null
+                pendingRequestId = null
                 _uiState.update { it.copy(isLoading = false, successReservationId = resId) }
             } else {
                 val err = result.exceptionOrNull()?.message ?: "Đặt chỗ thất bại"

@@ -3,8 +3,9 @@ import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { BUSINESS_CONFIG } from "../config";
 import { PlateUtils } from "./plateUtils";
 import { FeeCalculator, FeeCalculationResult } from "./feeCalculator";
-import { FcmService } from "../services/fcmService";
 import { slotHasReservationFence } from "./reservationFence";
+import { guardHasReservationFence, reservationGuardIds } from "./reservationGuards";
+import { enqueueNotification } from "../services/outboxService";
 
 export interface OpenSessionParams {
   plateNormalized: string;
@@ -59,7 +60,6 @@ export class SessionService {
     let assignedSlotId = params.assignedSlotId || "";
     let depositApplied = 0;
     let sessionUid: string | null = null;
-    let matchedReservationVersion: number | undefined;
 
     // 1. Khớp lượt đặt chỗ đang active nếu chưa có sẵn
     if (matchedReservationId) {
@@ -69,13 +69,7 @@ export class SessionService {
         assignedSlotId = resData.slotId || assignedSlotId;
         depositApplied = Number(resData.depositAmount ?? 0);
         sessionUid = resData.uid || null;
-        matchedReservationVersion = resData.reservationVersion;
 
-        await resDoc.ref.update({
-          status: "fulfilled",
-          depositStatus: depositApplied > 0 ? "applied" : (resData.depositStatus || "none"),
-          fulfilledAt: FieldValue.serverTimestamp(),
-        });
       }
     } else {
       const resSnap = await db
@@ -92,13 +86,7 @@ export class SessionService {
         assignedSlotId = resData.slotId;
         depositApplied = Number(resData.depositAmount ?? 0);
         sessionUid = resData.uid || null;
-        matchedReservationVersion = resData.reservationVersion;
 
-        await resDoc.ref.update({
-          status: "fulfilled",
-          depositStatus: depositApplied > 0 ? "applied" : (resData.depositStatus || "none"),
-          fulfilledAt: FieldValue.serverTimestamp(),
-        });
       }
     }
 
@@ -123,84 +111,109 @@ export class SessionService {
     const nowMs = Date.now();
     const plannedEndMs = nowMs + plannedMinutes * 60 * 1000;
 
-    // 4. Tạo document session
+    // 4. Reservation -> session is one fenced transaction. This prevents a
+    // cancellation or expiry worker from winning between the two documents.
     const sessionRef = db.collection("sessions").doc();
-    await sessionRef.set({
-      uid: sessionUid,
-      plate: plateNormalized,
-      plateDisplay: PlateUtils.formatDisplay(plateNormalized),
-      lotId,
-      lotName,
-      assignedSlotId,
-      actualSlotId: assignedSlotId,
-      reservationId: matchedReservationId,
-      status: "active",
-      entryTime: Timestamp.fromMillis(nowMs),
-      plannedEndTime: Timestamp.fromMillis(plannedEndMs),
-      remindedLongParking: false,
-      durationMin: 0,
-      fee: 0,
-      depositApplied,
-      depositRefund: 0,
-      amountCharged: 0,
-      entryImageUrl: params.imageUrl || "",
-      exitImageUrl: "",
-      flags: [],
-      createdAt: FieldValue.serverTimestamp(),
-    });
-
-    // 5. Giải phóng khóa đặt chỗ chỉ khi slot vẫn thuộc đúng reservation.
-    // A delayed gate event must never clear a newer reservation of this slot.
-    if (assignedSlotId) {
-      const slotRef = lotRef.collection("slots").doc(assignedSlotId);
+    await db.runTransaction(async transaction => {
       if (matchedReservationId) {
-        await db.runTransaction(async (transaction) => {
-          const slotDoc = await transaction.get(slotRef);
-          if (slotDoc.exists && slotHasReservationFence(slotDoc.data() || {}, {
-            reservationId: matchedReservationId,
-            reservationVersion: matchedReservationVersion,
-          })) {
-            transaction.update(slotRef, {
-              status: "available",
-              sessionId: null,
-              reservationId: null,
-              updatedAt: FieldValue.serverTimestamp(),
-            });
-          }
-        });
-      } else {
-        await slotRef.set(
-          {
-            status: "available",
-            sessionId: null,
-            reservationId: null,
-            updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
-      }
-    }
-
-    // 6. Gửi FCM thông báo xe vào bãi
-    if (sessionUid) {
-      await FcmService.sendDataOnly(
-        sessionUid,
-        {
-          type: "VEHICLE_ENTERED",
-          sessionId: sessionRef.id,
-          lotId,
-          lotName,
-          slotCode: assignedSlotId,
-          plate: plateNormalized,
-          entryTimeMs: String(nowMs),
-        },
-        {
-          title: "Xe đã vào bãi",
-          body: `Xe ${PlateUtils.formatDisplay(plateNormalized)} đã vào bãi ${lotName}, vị trí ô ${assignedSlotId}.`,
-          refId: sessionRef.id,
+        const reservationRef = db.collection("reservations").doc(matchedReservationId);
+        const reservationDoc = await transaction.get(reservationRef);
+        if (!reservationDoc.exists) throw new Error("Lượt giữ chỗ không tồn tại.");
+        const reservation = reservationDoc.data() || {};
+        if (reservation.lotId !== lotId || reservation.plate !== plateNormalized) {
+          throw new Error("Thông tin xe hoặc bãi không khớp với lượt giữ chỗ.");
         }
-      );
-    }
+        assignedSlotId = String(reservation.slotId || "");
+        depositApplied = Number(reservation.depositAmount ?? 0);
+        sessionUid = reservation.uid || null;
+        if (!assignedSlotId) throw new Error("Lượt giữ chỗ không có ô đỗ hợp lệ.");
+
+        const slotRef = lotRef.collection("slots").doc(assignedSlotId);
+        const slotDoc = await transaction.get(slotRef);
+        const guardIds = reservationGuardIds(String(reservation.uid || ""), String(reservation.plate || ""));
+        const userGuardRef = db.collection("reservationGuards").doc(guardIds.user);
+        const plateGuardRef = db.collection("reservationGuards").doc(guardIds.plate);
+        const userGuard = await transaction.get(userGuardRef);
+        const plateGuard = await transaction.get(plateGuardRef);
+        const fence = { reservationId: matchedReservationId, reservationVersion: reservation.reservationVersion };
+        const hasCurrentFence = reservation.reservationVersion !== undefined;
+        const guardsMatch = !hasCurrentFence || (
+          (!reservation.uid || guardHasReservationFence(userGuard.data(), fence)) &&
+          guardHasReservationFence(plateGuard.data(), fence)
+        );
+        if (
+          reservation.status !== "active" ||
+          !slotDoc.exists ||
+          !slotHasReservationFence(slotDoc.data() || {}, fence) ||
+          !guardsMatch
+        ) {
+          throw new Error("Lượt giữ chỗ không còn hợp lệ.");
+        }
+        transaction.update(reservationRef, {
+          status: "fulfilled",
+          depositStatus: depositApplied > 0 ? "applied" : (reservation.depositStatus || "none"),
+          fulfilledAt: FieldValue.serverTimestamp(),
+        });
+        transaction.update(slotRef, {
+          status: "occupied",
+          sessionId: sessionRef.id,
+          reservationId: null,
+          updatedAt: FieldValue.serverTimestamp(),
+        });
+        if (guardHasReservationFence(userGuard.data(), fence)) transaction.delete(userGuardRef);
+        if (guardHasReservationFence(plateGuard.data(), fence)) transaction.delete(plateGuardRef);
+        transaction.set(db.collection("outbox").doc(`reservation-fulfilled-audit-${matchedReservationId}`), {
+          kind: "AUDIT",
+          status: "RECORDED",
+          type: "RESERVATION_FULFILLED",
+          reservationId: matchedReservationId,
+          sessionId: sessionRef.id,
+          uid: reservation.uid || null,
+          lotId,
+          slotId: assignedSlotId,
+          reservationVersion: reservation.reservationVersion,
+          createdAt: FieldValue.serverTimestamp(),
+        });
+      }
+
+      transaction.create(sessionRef, {
+        uid: sessionUid,
+        plate: plateNormalized,
+        plateDisplay: PlateUtils.formatDisplay(plateNormalized),
+        lotId,
+        lotName,
+        assignedSlotId,
+        actualSlotId: assignedSlotId,
+        reservationId: matchedReservationId,
+        status: "active",
+        entryTime: Timestamp.fromMillis(nowMs),
+        plannedEndTime: Timestamp.fromMillis(plannedEndMs),
+        remindedLongParking: false,
+        durationMin: 0,
+        fee: 0,
+        depositApplied,
+        depositRefund: 0,
+        amountCharged: 0,
+        entryImageUrl: params.imageUrl || "",
+        exitImageUrl: "",
+        flags: [],
+        createdAt: FieldValue.serverTimestamp(),
+      });
+      if (sessionUid) {
+        enqueueNotification(transaction, db.collection("outbox").doc(`vehicle-entered-${sessionRef.id}`), {
+          uid: sessionUid,
+          data: {
+            type: "VEHICLE_ENTERED", sessionId: sessionRef.id, lotId, lotName,
+            slotCode: assignedSlotId, plate: plateNormalized, entryTimeMs: String(nowMs),
+          },
+          inbox: {
+            title: "Xe đã vào bãi",
+            body: `Xe ${PlateUtils.formatDisplay(plateNormalized)} đã vào bãi ${lotName}, vị trí ô ${assignedSlotId}.`,
+            refId: sessionRef.id,
+          },
+        });
+      }
+    });
 
     return {
       sessionId: sessionRef.id,
@@ -287,6 +300,11 @@ export class SessionService {
         graceMinutes = Number(lotData?.graceMinutes || graceMinutes);
       }
 
+      const slotRefToFree = slotIdToFree
+        ? db.collection("lots").doc(lotId).collection("slots").doc(slotIdToFree)
+        : null;
+      const slotToFree = slotRefToFree ? await transaction.get(slotRefToFree) : null;
+
       const depositApplied = Number(sData.depositApplied || 0);
 
       let feeResult: FeeCalculationResult;
@@ -348,39 +366,46 @@ export class SessionService {
       });
 
       // Giải phóng trạng thái đặt/phiên trên slot (giữ nguyên sensorOccupied theo cảm biến vật lý)
-      if (slotIdToFree && lotId) {
-        const slotRef = db.collection("lots").doc(lotId).collection("slots").doc(slotIdToFree);
-        transaction.set(
-          slotRef,
-          {
-            status: "available",
+      if (slotRefToFree && slotToFree?.exists) {
+        const slotData = slotToFree.data() || {};
+        const belongsToSession = slotData.sessionId === sessionRef.id ||
+          (slotData.sessionId == null && slotData.reservationId == null && slotData.status === "occupied");
+        if (belongsToSession) {
+          transaction.update(slotRefToFree, {
+            status: slotData.sensorOccupied === true ? "occupied" : "available",
             sessionId: null,
-            reservationId: null,
             updatedAt: FieldValue.serverTimestamp(),
-          },
-          { merge: true }
-        );
-      }
-    });
-
-    // Gửi FCM VEHICLE_EXITED (ngoài transaction)
-    if (sessionUid) {
-      await FcmService.sendDataOnly(
-        sessionUid,
-        {
-          type: "VEHICLE_EXITED",
-          sessionId: params.sessionId,
-          invoiceId,
-          amountPaid: String(resultAmountCharged),
-          depositRefund: String(resultDepositRefund),
-        },
-        {
-          title: "Xe đã rời bãi",
-          body: `Xe ${PlateUtils.formatDisplay(plateNormalized)} đã ra khỏi ${lotName}. Phí đỗ xe: ${resultFee.toLocaleString("vi-VN")}đ (${paymentMethodLabel}).`,
-          refId: params.sessionId,
+          });
         }
-      );
-    }
+      }
+      if (sessionUid) {
+        enqueueNotification(transaction, db.collection("outbox").doc(`vehicle-exited-${sessionRef.id}`), {
+          uid: sessionUid,
+          data: {
+            type: "VEHICLE_EXITED",
+            sessionId: params.sessionId,
+            invoiceId,
+            amountPaid: String(resultAmountCharged),
+            depositRefund: String(resultDepositRefund),
+          },
+          inbox: {
+            title: "Xe đã rời bãi",
+            body: `Xe ${PlateUtils.formatDisplay(plateNormalized)} đã ra khỏi ${lotName}. Phí đỗ xe: ${resultFee.toLocaleString("vi-VN")}đ (${paymentMethodLabel}).`,
+            refId: params.sessionId,
+          },
+        });
+      }
+      transaction.set(db.collection("outbox").doc(`session-completed-audit-${sessionRef.id}`), {
+        kind: "AUDIT",
+        status: "RECORDED",
+        type: "SESSION_COMPLETED",
+        sessionId: sessionRef.id,
+        uid: sessionUid,
+        lotId: sData.lotId || BUSINESS_CONFIG.DEFAULT_LOT_ID,
+        plate: plateNormalized,
+        createdAt: FieldValue.serverTimestamp(),
+      });
+    });
 
     return {
       fee: resultFee,

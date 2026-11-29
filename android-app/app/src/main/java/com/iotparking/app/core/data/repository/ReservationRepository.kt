@@ -14,7 +14,12 @@ import javax.inject.Singleton
 interface ReservationRepository {
     fun getActiveReservationStream(uid: String): Flow<Reservation?>
     fun getReservationsStream(uid: String): Flow<List<Reservation>>
-    suspend fun createReservation(lotId: String, slotId: String?, plateNormalized: String): Result<Map<String, Any?>>
+    suspend fun createReservation(
+        lotId: String,
+        slotId: String?,
+        plateNormalized: String,
+        requestId: String
+    ): Result<Map<String, Any?>>
     suspend fun cancelReservation(reservationId: String): Result<Map<String, Any?>>
     suspend fun extendReservation(reservationId: String): Result<Map<String, Any?>>
 }
@@ -64,9 +69,10 @@ class ReservationRepositoryImpl @Inject constructor(
     override suspend fun createReservation(
         lotId: String,
         slotId: String?,
-        plateNormalized: String
+        plateNormalized: String,
+        requestId: String
     ): Result<Map<String, Any?>> {
-        return cloudFunctionRepository.createReservation(lotId, slotId, plateNormalized)
+        return cloudFunctionRepository.createReservation(lotId, slotId, plateNormalized, requestId)
     }
 
     override suspend fun cancelReservation(reservationId: String): Result<Map<String, Any?>> {

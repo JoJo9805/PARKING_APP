@@ -7,16 +7,26 @@ import {
   nextReservationVersion,
   slotHasReservationFence,
 } from "../domain/reservationFence";
+import {
+  guardHasReservationFence,
+  guardPointsToActiveReservation,
+  reservationGuardIds,
+  reservationRequestDocumentId,
+} from "../domain/reservationGuards";
+import { enqueueNotification } from "../services/outboxService";
 
 export const createReservation = onCall({ region: REGION }, async (request) => {
   if (!request.auth) {
     throw new HttpsError("unauthenticated", "Vui lòng đăng nhập.");
   }
   const uid = request.auth.uid;
-  const { lotId, slotId, plateNormalized } = request.data || {};
+  const { lotId: rawLotId, slotId, plateNormalized, requestId } = request.data || {};
 
-  if (!lotId || !plateNormalized) {
+  if (typeof rawLotId !== "string" || !rawLotId.trim() || !plateNormalized) {
     throw new HttpsError("invalid-argument", "Thiếu thông tin bãi đỗ hoặc biển số xe.");
+  }
+  if (typeof requestId !== "string" || !/^[0-9a-f-]{36}$/i.test(requestId)) {
+    throw new HttpsError("invalid-argument", "Thiếu hoặc sai requestId.");
   }
 
   const normalizedPlate = PlateUtils.normalize(String(plateNormalized));
@@ -24,70 +34,66 @@ export const createReservation = onCall({ region: REGION }, async (request) => {
     throw new HttpsError("invalid-argument", "Biển số xe không hợp lệ.");
   }
 
+  const lotId = rawLotId.trim();
   const db = admin.firestore();
   const lotRef = db.collection("lots").doc(lotId);
-
-  // 1. Quy tắc 1 hoạt động: kiểm tra theo cả uid và biển số xe
-  const [activeResByUid, activeSessByUid, activeResByPlate, activeSessByPlate] =
-    await Promise.all([
-      db
-        .collection("reservations")
-        .where("uid", "==", uid)
-        .where("status", "==", "active")
-        .limit(1)
-        .get(),
-      db
-        .collection("sessions")
-        .where("uid", "==", uid)
-        .where("status", "==", "active")
-        .limit(1)
-        .get(),
-      db
-        .collection("reservations")
-        .where("plate", "==", normalizedPlate)
-        .where("status", "==", "active")
-        .limit(1)
-        .get(),
-      db
-        .collection("sessions")
-        .where("plate", "==", normalizedPlate)
-        .where("status", "==", "active")
-        .limit(1)
-        .get(),
-    ]);
-
-  if (!activeResByUid.empty || !activeResByPlate.empty) {
-    throw new HttpsError(
-      "failed-precondition",
-      "Bạn hoặc biển số xe này đang có một lượt giữ chỗ đang hoạt động.",
-      { reason: "HAS_ACTIVE_RESERVATION" }
-    );
-  }
-
-  if (!activeSessByUid.empty || !activeSessByPlate.empty) {
-    throw new HttpsError(
-      "failed-precondition",
-      "Bạn hoặc biển số xe này đang có một phiên đỗ xe chưa hoàn tất tại bãi.",
-      { reason: "HAS_ACTIVE_SESSION" }
-    );
-  }
-
-  // 2. Kiểm tra bãi đỗ
-  const lotDoc = await lotRef.get();
-  if (!lotDoc.exists) {
-    throw new HttpsError("not-found", "Bãi đỗ không tồn tại.");
-  }
-  const lotName = lotDoc.data()?.name || "Bãi đỗ xe";
-
   const requestedSlotId = slotId ? String(slotId).trim() : "";
   const resRef = db.collection("reservations").doc();
+  const requestRef = db.collection("reservationRequests")
+    .doc(reservationRequestDocumentId(uid, requestId));
+  const guardIds = reservationGuardIds(uid, normalizedPlate);
+  const userGuardRef = db.collection("reservationGuards").doc(guardIds.user);
+  const plateGuardRef = db.collection("reservationGuards").doc(guardIds.plate);
+  const requestFingerprint = JSON.stringify({ lotId, slotId: requestedSlotId || null, plate: normalizedPlate });
   const nowMs = Date.now();
   const expiresAtMs = nowMs + BUSINESS_CONFIG.HOLD_DURATION_MINUTES * 60 * 1000;
-  let targetSlotId = requestedSlotId;
-  let reservationVersion = 0;
+  const result = await db.runTransaction(async (transaction) => {
+    const requestDoc = await transaction.get(requestRef);
+    if (requestDoc.exists) {
+      const existing = requestDoc.data() || {};
+      if (existing.uid !== uid || existing.fingerprint !== requestFingerprint) {
+        throw new HttpsError("failed-precondition", "requestId đã được dùng cho yêu cầu khác.", {
+          reason: "IDEMPOTENCY_KEY_REUSED",
+        });
+      }
+      return existing.result;
+    }
 
-  await db.runTransaction(async (transaction) => {
+    const lotDoc = await transaction.get(lotRef);
+    const userGuard = await transaction.get(userGuardRef);
+    const plateGuard = await transaction.get(plateGuardRef);
+    const activeResByUid = await transaction.get(db.collection("reservations")
+      .where("uid", "==", uid).where("status", "==", "active").limit(1));
+    const activeSessByUid = await transaction.get(db.collection("sessions")
+      .where("uid", "==", uid).where("status", "==", "active").limit(1));
+    const activeResByPlate = await transaction.get(db.collection("reservations")
+      .where("plate", "==", normalizedPlate).where("status", "==", "active").limit(1));
+    const activeSessByPlate = await transaction.get(db.collection("sessions")
+      .where("plate", "==", normalizedPlate).where("status", "==", "active").limit(1));
+
+    if (!lotDoc.exists) throw new HttpsError("not-found", "Bãi đỗ không tồn tại.");
+    const userGuardIsActive = await guardPointsToActiveReservation(
+      transaction, userGuard.data(), { scope: "user", value: uid }
+    );
+    const plateGuardIsActive = await guardPointsToActiveReservation(
+      transaction, plateGuard.data(), { scope: "plate", value: normalizedPlate }
+    );
+
+    if (userGuardIsActive || plateGuardIsActive || !activeResByUid.empty || !activeResByPlate.empty) {
+      throw new HttpsError("failed-precondition", "Bạn hoặc biển số xe này đang có một lượt giữ chỗ đang hoạt động.", {
+        reason: "HAS_ACTIVE_RESERVATION",
+      });
+    }
+    if (!activeSessByUid.empty || !activeSessByPlate.empty) {
+      throw new HttpsError("failed-precondition", "Bạn hoặc biển số xe này đang có một phiên đỗ xe chưa hoàn tất tại bãi.", {
+        reason: "HAS_ACTIVE_SESSION",
+      });
+    }
+
+    const lotName = lotDoc.data()?.name || "Bãi đỗ xe";
+    let targetSlotId = requestedSlotId;
     let slotRef: FirebaseFirestore.DocumentReference;
+    let currentSlot: Record<string, unknown>;
 
     if (requestedSlotId) {
       slotRef = lotRef.collection("slots").doc(requestedSlotId);
@@ -101,6 +107,7 @@ export const createReservation = onCall({ region: REGION }, async (request) => {
         );
       }
       targetSlotId = slotDoc.id;
+      currentSlot = sData;
     } else {
       const slotsSnap = await transaction.get(lotRef.collection("slots"));
       const candidates = slotsSnap.docs
@@ -115,13 +122,11 @@ export const createReservation = onCall({ region: REGION }, async (request) => {
       }
       targetSlotId = candidates[0].id;
       slotRef = candidates[0].ref;
+      currentSlot = candidates[0].data;
     }
 
-    // Tạo reservation (miễn cọc)
-    // This document was read above. Firestore retries a competing transaction,
-    // so only one caller can claim an AVAILABLE slot.
-    const currentSlot = (await transaction.get(slotRef)).data() || {};
-    reservationVersion = nextReservationVersion(currentSlot);
+    const reservationVersion = nextReservationVersion(currentSlot);
+    const response = { reservationId: resRef.id, slotId: targetSlotId, expiresAtMs, depositAmount: 0 };
 
     transaction.set(resRef, {
       uid,
@@ -140,22 +145,47 @@ export const createReservation = onCall({ region: REGION }, async (request) => {
       depositAmount: 0,
       depositStatus: "none",
     });
-
-    // Cập nhật slot sang reserved
     transaction.update(slotRef, {
       status: "reserved",
       reservationId: resRef.id,
       reservationVersion,
       updatedAt: FieldValue.serverTimestamp(),
     });
+    const guard = { reservationId: resRef.id, reservationVersion, updatedAt: FieldValue.serverTimestamp() };
+    transaction.set(userGuardRef, { ...guard, scope: "user", uid });
+    transaction.set(plateGuardRef, { ...guard, scope: "plate", plate: normalizedPlate });
+    transaction.set(requestRef, {
+      uid,
+      fingerprint: requestFingerprint,
+      result: response,
+      reservationId: resRef.id,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    transaction.set(db.collection("outbox").doc(`reservation-created-audit-${resRef.id}`), {
+      kind: "AUDIT", status: "RECORDED", type: "RESERVATION_CREATED", reservationId: resRef.id,
+      uid, lotId, slotId: targetSlotId, reservationVersion, createdAt: FieldValue.serverTimestamp(),
+    });
+    enqueueNotification(transaction, db.collection("outbox").doc(`reservation-created-${resRef.id}`), {
+      uid,
+      data: {
+        type: "RESERVATION_CREATED",
+        reservationId: resRef.id,
+        lotId,
+        lotName,
+        slotCode: targetSlotId,
+        title: "Đặt chỗ thành công",
+        body: `Bạn đã giữ chỗ ô ${targetSlotId} tại ${lotName}.`,
+      },
+      inbox: {
+        title: "Đặt chỗ thành công",
+        body: `Bạn đã giữ chỗ ô ${targetSlotId} tại ${lotName}.`,
+        refId: resRef.id,
+      },
+    });
+    return response;
   });
 
-  return {
-    reservationId: resRef.id,
-    slotId: targetSlotId,
-    expiresAtMs,
-    depositAmount: 0,
-  };
+  return result;
 });
 
 export const cancelReservation = onCall({ region: REGION }, async (request) => {
@@ -196,6 +226,12 @@ export const cancelReservation = onCall({ region: REGION }, async (request) => {
       .collection("slots")
       .doc(resData.slotId);
     const slotDoc = await transaction.get(slotRef);
+    const guardIds = reservationGuardIds(resData.uid, resData.plate);
+    const userGuardRef = db.collection("reservationGuards").doc(guardIds.user);
+    const plateGuardRef = db.collection("reservationGuards").doc(guardIds.plate);
+    const userGuard = await transaction.get(userGuardRef);
+    const plateGuard = await transaction.get(plateGuardRef);
+    const fence = { reservationId, reservationVersion: resData.reservationVersion };
 
     transaction.update(resRef, {
       status: "cancelled",
@@ -203,16 +239,40 @@ export const cancelReservation = onCall({ region: REGION }, async (request) => {
       cancelledAt: FieldValue.serverTimestamp(),
     });
 
-    if (slotDoc.exists && slotHasReservationFence(slotDoc.data() || {}, {
-      reservationId,
-      reservationVersion: resData?.reservationVersion,
-    })) {
+    if (slotDoc.exists && slotHasReservationFence(slotDoc.data() || {}, fence)) {
       transaction.update(slotRef, {
         status: "available",
         reservationId: null,
         updatedAt: FieldValue.serverTimestamp(),
       });
     }
+    if (guardHasReservationFence(userGuard.data(), fence)) transaction.delete(userGuardRef);
+    if (guardHasReservationFence(plateGuard.data(), fence)) transaction.delete(plateGuardRef);
+    transaction.set(db.collection("outbox").doc(`reservation-cancelled-audit-${reservationId}`), {
+      kind: "AUDIT", status: "RECORDED", type: "RESERVATION_CANCELLED", reservationId,
+      uid,
+      lotId: resData.lotId,
+      slotId: resData.slotId,
+      reservationVersion: resData.reservationVersion,
+      createdAt: FieldValue.serverTimestamp(),
+    });
+    enqueueNotification(transaction, db.collection("outbox").doc(`reservation-cancelled-${reservationId}`), {
+      uid,
+      data: {
+        type: "RESERVATION_CANCELLED",
+        reservationId,
+        lotId: String(resData.lotId || ""),
+        lotName: String(resData.lotName || "Bãi đỗ xe"),
+        slotCode: String(resData.slotId || ""),
+        title: "Đã hủy đặt chỗ",
+        body: `Lượt giữ chỗ ô ${resData.slotId || ""} tại ${resData.lotName || "bãi đỗ xe"} đã được hủy.`,
+      },
+      inbox: {
+        title: "Đã hủy đặt chỗ",
+        body: `Lượt giữ chỗ ô ${resData.slotId || ""} tại ${resData.lotName || "bãi đỗ xe"} đã được hủy.`,
+        refId: reservationId,
+      },
+    });
   });
 
   return {
