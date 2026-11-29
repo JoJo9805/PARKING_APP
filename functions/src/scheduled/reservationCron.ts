@@ -3,6 +3,7 @@ import * as admin from "firebase-admin";
 import { FieldValue } from "firebase-admin/firestore";
 import { REGION } from "../config";
 import { FcmService } from "../services/fcmService";
+import { slotHasReservationFence } from "../domain/reservationFence";
 
 export const reservationCron = onSchedule(
   {
@@ -31,42 +32,58 @@ export const reservationCron = onSchedule(
 
       // 1. Quá hạn giữ chỗ -> Hết hạn & giải phóng ô đỗ
       if (nowMs >= expiresAtMs) {
-        const hasHeldDeposit = Number(data.depositAmount || 0) > 0 && data.depositStatus === "held";
-        await db.runTransaction(async (transaction) => {
+        // Scheduler executions can overlap with cancellation/entry flows. Read
+        // the latest reservation and slot in one transaction before releasing.
+        const expired = await db.runTransaction(async (transaction) => {
+          const currentReservation = await transaction.get(doc.ref);
+          if (!currentReservation.exists) return null;
+          const current = currentReservation.data() || {};
+          const currentExpiryMs = current.expiresAt?.toMillis() || 0;
+          if (current.status !== "active" || nowMs < currentExpiryMs) return null;
+
+          const hasHeldDeposit = Number(current.depositAmount || 0) > 0 && current.depositStatus === "held";
+          const slotRef = current.lotId && current.slotId
+            ? db.collection("lots").doc(current.lotId).collection("slots").doc(current.slotId)
+            : null;
+          const slotDoc = slotRef ? await transaction.get(slotRef) : null;
+
           transaction.update(doc.ref, {
             status: "expired",
             depositStatus: hasHeldDeposit ? "forfeited" : "none",
             expiredAt: FieldValue.serverTimestamp(),
           });
 
-          // Giải phóng ô đỗ
-          if (data.lotId && data.slotId) {
-            const slotRef = db
-              .collection("lots")
-              .doc(data.lotId)
-              .collection("slots")
-              .doc(data.slotId);
+          if (slotRef && slotDoc?.exists && slotHasReservationFence(slotDoc.data() || {}, {
+            reservationId: doc.id,
+            reservationVersion: current.reservationVersion,
+          })) {
             transaction.update(slotRef, {
               status: "available",
               reservationId: null,
               updatedAt: FieldValue.serverTimestamp(),
             });
           }
+
+          return {
+            uid: current.uid as string | undefined,
+            lotName: (current.lotName as string | undefined) || "Bãi đỗ xe",
+            slotCode: (current.slotId as string | undefined) || "",
+          };
         });
 
-        if (uid) {
+        if (expired?.uid) {
           await FcmService.sendDataOnly(
-            uid,
+            expired.uid,
             {
               type: "RESERVATION_EXPIRED",
               reservationId: doc.id,
-              lotName,
-              slotCode,
+              lotName: expired.lotName,
+              slotCode: expired.slotCode,
               depositForfeited: "0",
             },
             {
               title: "Hết hạn giữ chỗ",
-              body: `Lượt giữ chỗ ô ${slotCode} tại ${lotName} đã hết hạn và ô đỗ đã được giải phóng.`,
+              body: `Lượt giữ chỗ ô ${expired.slotCode} tại ${expired.lotName} đã hết hạn và ô đỗ đã được giải phóng.`,
               refId: doc.id,
             }
           );

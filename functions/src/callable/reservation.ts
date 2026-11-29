@@ -3,6 +3,10 @@ import * as admin from "firebase-admin";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { REGION, BUSINESS_CONFIG } from "../config";
 import { PlateUtils } from "../domain/plateUtils";
+import {
+  nextReservationVersion,
+  slotHasReservationFence,
+} from "../domain/reservationFence";
 
 export const createReservation = onCall({ region: REGION }, async (request) => {
   if (!request.auth) {
@@ -80,6 +84,7 @@ export const createReservation = onCall({ region: REGION }, async (request) => {
   const nowMs = Date.now();
   const expiresAtMs = nowMs + BUSINESS_CONFIG.HOLD_DURATION_MINUTES * 60 * 1000;
   let targetSlotId = requestedSlotId;
+  let reservationVersion = 0;
 
   await db.runTransaction(async (transaction) => {
     let slotRef: FirebaseFirestore.DocumentReference;
@@ -113,11 +118,17 @@ export const createReservation = onCall({ region: REGION }, async (request) => {
     }
 
     // Tạo reservation (miễn cọc)
+    // This document was read above. Firestore retries a competing transaction,
+    // so only one caller can claim an AVAILABLE slot.
+    const currentSlot = (await transaction.get(slotRef)).data() || {};
+    reservationVersion = nextReservationVersion(currentSlot);
+
     transaction.set(resRef, {
       uid,
       lotId,
       lotName,
       slotId: targetSlotId,
+      reservationVersion,
       plate: normalizedPlate,
       plateDisplay: PlateUtils.formatDisplay(normalizedPlate),
       status: "active",
@@ -134,6 +145,7 @@ export const createReservation = onCall({ region: REGION }, async (request) => {
     transaction.update(slotRef, {
       status: "reserved",
       reservationId: resRef.id,
+      reservationVersion,
       updatedAt: FieldValue.serverTimestamp(),
     });
   });
@@ -191,7 +203,10 @@ export const cancelReservation = onCall({ region: REGION }, async (request) => {
       cancelledAt: FieldValue.serverTimestamp(),
     });
 
-    if (slotDoc.exists && slotDoc.data()?.status === "reserved") {
+    if (slotDoc.exists && slotHasReservationFence(slotDoc.data() || {}, {
+      reservationId,
+      reservationVersion: resData?.reservationVersion,
+    })) {
       transaction.update(slotRef, {
         status: "available",
         reservationId: null,

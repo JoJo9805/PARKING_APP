@@ -3,6 +3,10 @@ import * as admin from "firebase-admin";
 import { FieldValue, Timestamp } from "firebase-admin/firestore";
 import { REGION, BUSINESS_CONFIG } from "../config";
 import { PlateUtils } from "../domain/plateUtils";
+import {
+  nextReservationVersion,
+  slotHasReservationFence,
+} from "../domain/reservationFence";
 import { SessionService } from "../domain/sessionService";
 import { assertAdmin } from "./_auth";
 
@@ -469,6 +473,7 @@ export const adminCreateReservation = onCall({ region: REGION }, async (request)
   const nowMs = Date.now();
   const expiresAtMs = nowMs + durationMinutes * 60 * 1000;
   let assignedSlotId = "";
+  let reservationVersion = 0;
 
   await db.runTransaction(async (transaction) => {
     const lotDoc = await transaction.get(lotRef);
@@ -539,11 +544,18 @@ export const adminCreateReservation = onCall({ region: REGION }, async (request)
       chosenSlotRef = candidates[0].ref;
     }
 
+    if (!chosenSlotRef) {
+      throw new Error("No parking slot was selected");
+    }
+    const currentSlot = (await transaction.get(chosenSlotRef)).data() || {};
+    reservationVersion = nextReservationVersion(currentSlot);
+
     transaction.set(resRef, {
       uid: linkedUid,
       lotId: targetLotId,
       lotName,
       slotId: assignedSlotId,
+      reservationVersion,
       plate: normalized,
       plateDisplay: formattedDisplay,
       status: "active",
@@ -561,6 +573,7 @@ export const adminCreateReservation = onCall({ region: REGION }, async (request)
     transaction.update(chosenSlotRef, {
       status: "reserved",
       reservationId: resRef.id,
+      reservationVersion,
       updatedAt: FieldValue.serverTimestamp(),
     });
   });
@@ -646,7 +659,10 @@ export const adminCancelReservation = onCall({ region: REGION }, async (request)
 
     if (slotRef && slotDoc) {
       freedSlotId = data.slotId;
-      if (slotDoc.exists && slotDoc.data()?.status === "reserved") {
+      if (slotDoc.exists && slotHasReservationFence(slotDoc.data() || {}, {
+        reservationId,
+        reservationVersion: data.reservationVersion,
+      })) {
         transaction.update(slotRef, {
           status: "available",
           reservationId: null,

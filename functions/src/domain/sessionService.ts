@@ -4,6 +4,7 @@ import { BUSINESS_CONFIG } from "../config";
 import { PlateUtils } from "./plateUtils";
 import { FeeCalculator, FeeCalculationResult } from "./feeCalculator";
 import { FcmService } from "../services/fcmService";
+import { slotHasReservationFence } from "./reservationFence";
 
 export interface OpenSessionParams {
   plateNormalized: string;
@@ -58,6 +59,7 @@ export class SessionService {
     let assignedSlotId = params.assignedSlotId || "";
     let depositApplied = 0;
     let sessionUid: string | null = null;
+    let matchedReservationVersion: number | undefined;
 
     // 1. Khớp lượt đặt chỗ đang active nếu chưa có sẵn
     if (matchedReservationId) {
@@ -67,6 +69,7 @@ export class SessionService {
         assignedSlotId = resData.slotId || assignedSlotId;
         depositApplied = Number(resData.depositAmount ?? 0);
         sessionUid = resData.uid || null;
+        matchedReservationVersion = resData.reservationVersion;
 
         await resDoc.ref.update({
           status: "fulfilled",
@@ -89,6 +92,7 @@ export class SessionService {
         assignedSlotId = resData.slotId;
         depositApplied = Number(resData.depositAmount ?? 0);
         sessionUid = resData.uid || null;
+        matchedReservationVersion = resData.reservationVersion;
 
         await resDoc.ref.update({
           status: "fulfilled",
@@ -145,12 +149,27 @@ export class SessionService {
       createdAt: FieldValue.serverTimestamp(),
     });
 
-    // 5. Giải phóng khóa đặt chỗ trên slot về available; trạng thái đã đỗ do cảm biến vật lý (sensorOccupied) quyết định
+    // 5. Giải phóng khóa đặt chỗ chỉ khi slot vẫn thuộc đúng reservation.
+    // A delayed gate event must never clear a newer reservation of this slot.
     if (assignedSlotId) {
-      await lotRef
-        .collection("slots")
-        .doc(assignedSlotId)
-        .set(
+      const slotRef = lotRef.collection("slots").doc(assignedSlotId);
+      if (matchedReservationId) {
+        await db.runTransaction(async (transaction) => {
+          const slotDoc = await transaction.get(slotRef);
+          if (slotDoc.exists && slotHasReservationFence(slotDoc.data() || {}, {
+            reservationId: matchedReservationId,
+            reservationVersion: matchedReservationVersion,
+          })) {
+            transaction.update(slotRef, {
+              status: "available",
+              sessionId: null,
+              reservationId: null,
+              updatedAt: FieldValue.serverTimestamp(),
+            });
+          }
+        });
+      } else {
+        await slotRef.set(
           {
             status: "available",
             sessionId: null,
@@ -159,6 +178,7 @@ export class SessionService {
           },
           { merge: true }
         );
+      }
     }
 
     // 6. Gửi FCM thông báo xe vào bãi
