@@ -47,7 +47,7 @@ data class ReservationUiState(
 
 @HiltViewModel
 class ReservationViewModel @Inject constructor(
-    savedStateHandle: SavedStateHandle,
+    private val savedStateHandle: SavedStateHandle,
     private val lotRepository: LotRepository,
     private val reservationRepository: ReservationRepository,
     private val vehicleRepository: VehicleRepository,
