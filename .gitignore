@@ -25,6 +25,8 @@ functions/lib/
 admin-web/node_modules/
 admin-web/dist/
 *serviceAccount*.json
+backend/.env
+backend/secrets/
 
 # OS / Temp
 .DS_Store

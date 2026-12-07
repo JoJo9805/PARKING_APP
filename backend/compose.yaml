@@ -1,0 +1,141 @@
+name: parking-app
+
+x-backend: &backend
+  build:
+    context: .
+    dockerfile: deploy/Dockerfile
+  restart: unless-stopped
+  networks: [private]
+  environment:
+    NODE_ENV: production
+    FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set FIREBASE_PROJECT_ID}
+    FIREBASE_AUTH_EMULATOR_HOST: ${FIREBASE_AUTH_EMULATOR_HOST:-}
+    GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-admin.json
+    DATABASE_URL: postgres://parking:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@parking-db:5432/parking
+    RABBITMQ_URL: amqp://parking:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@rabbitmq:5672
+    INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN}
+  secrets: [firebase-admin]
+  depends_on:
+    parking-db:
+      condition: service_healthy
+    rabbitmq:
+      condition: service_healthy
+  healthcheck:
+    test: ["CMD", "node", "-e", "fetch('http://localhost:'+process.env.PORT+'/ready').then(r=>process.exit(r.ok?0:1)).catch(()=>process.exit(1))"]
+    interval: 10s
+    timeout: 4s
+    retries: 10
+    start_period: 20s
+
+services:
+  parking-db:
+    image: postgres:16.13-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: parking
+      POSTGRES_USER: parking
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}
+    volumes:
+      - parking-data:/var/lib/postgresql/data
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U parking -d parking"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  rabbitmq:
+    image: rabbitmq:4.1.4-management-alpine
+    restart: unless-stopped
+    environment:
+      RABBITMQ_DEFAULT_USER: parking
+      RABBITMQ_DEFAULT_PASS: ${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}
+    volumes:
+      - rabbit-data:/var/lib/rabbitmq
+    networks: [private]
+    healthcheck:
+      test: ["CMD", "rabbitmq-diagnostics", "-q", "check_protocol_listener", "amqp"]
+      interval: 10s
+      timeout: 5s
+      retries: 10
+
+  parking-service:
+    <<: *backend
+    environment:
+      NODE_ENV: production
+      SERVICE_NAME: parking-service
+      PORT: 8081
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set FIREBASE_PROJECT_ID}
+      FIREBASE_AUTH_EMULATOR_HOST: ${FIREBASE_AUTH_EMULATOR_HOST:-}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-admin.json
+      DATABASE_URL: postgres://parking:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@parking-db:5432/parking
+      RABBITMQ_URL: amqp://parking:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@rabbitmq:5672
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN}
+    command: ["node", "dist/services/parking-service/main.js"]
+
+  api-gateway:
+    <<: *backend
+    environment:
+      NODE_ENV: production
+      SERVICE_NAME: api-gateway
+      PORT: 8080
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set FIREBASE_PROJECT_ID}
+      FIREBASE_AUTH_EMULATOR_HOST: ${FIREBASE_AUTH_EMULATOR_HOST:-}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-admin.json
+      PARKING_SERVICE_URL: http://parking-service:8081
+      NOTIFICATION_SERVICE_URL: http://notification-service:8082
+      PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
+      INTERNAL_TOKEN: ${INTERNAL_TOKEN:?Set INTERNAL_TOKEN}
+    ports:
+      - "127.0.0.1:${API_PORT:-8080}:8080"
+    command: ["node", "dist/services/api-gateway/main.js"]
+    depends_on:
+      parking-service:
+        condition: service_healthy
+
+  notification-db:
+    image: postgres:16.13-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_DB: notification
+      POSTGRES_USER: notification
+      POSTGRES_PASSWORD: ${NOTIFICATION_DB_PASSWORD:?Set NOTIFICATION_DB_PASSWORD}
+    volumes:
+      - notification-data:/var/lib/postgresql/data
+    networks: [private]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U notification -d notification"]
+      interval: 5s
+      timeout: 3s
+      retries: 20
+
+  notification-service:
+    <<: *backend
+    environment:
+      NODE_ENV: production
+      SERVICE_NAME: notification-service
+      PORT: 8082
+      FIREBASE_PROJECT_ID: ${FIREBASE_PROJECT_ID:?Set FIREBASE_PROJECT_ID}
+      FIREBASE_AUTH_EMULATOR_HOST: ${FIREBASE_AUTH_EMULATOR_HOST:-}
+      GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-admin.json
+      DATABASE_URL: postgres://notification:${NOTIFICATION_DB_PASSWORD:?Set NOTIFICATION_DB_PASSWORD}@notification-db:5432/notification
+      RABBITMQ_URL: amqp://parking:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@rabbitmq:5672
+    command: ["node", "dist/services/notification-service/main.js"]
+    depends_on:
+      notification-db:
+        condition: service_healthy
+      rabbitmq:
+        condition: service_healthy
+
+networks:
+  private:
+    driver: bridge
+
+volumes:
+  parking-data:
+  notification-data:
+  rabbit-data:
+
+secrets:
+  firebase-admin:
+    file: ${FIREBASE_SERVICE_ACCOUNT_PATH:?Set FIREBASE_SERVICE_ACCOUNT_PATH}

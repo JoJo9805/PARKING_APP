@@ -38,6 +38,12 @@ android {
             ?: (project.findProperty("MAPS_API_KEY") as? String)
             ?: ""
         manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
+        val parkingApiBaseUrl = (project.findProperty("PARKING_API_BASE_URL") as? String)
+            ?: "http://10.0.2.2:8080"
+        buildConfigField("String", "PARKING_API_BASE_URL", "\"$parkingApiBaseUrl\"")
+        val useFirebaseAuthEmulator =
+            (project.findProperty("FIREBASE_AUTH_EMULATOR") as? String) ?: "true"
+        buildConfigField("boolean", "USE_FIREBASE_AUTH_EMULATOR", useFirebaseAuthEmulator)
     }
 
     buildTypes {
@@ -129,10 +135,7 @@ dependencies {
     // Firebase
     implementation(platform(libs.firebase.bom))
     implementation(libs.firebase.auth.ktx)
-    implementation(libs.firebase.firestore.ktx)
-    implementation(libs.firebase.functions.ktx)
     implementation(libs.firebase.messaging.ktx)
-    implementation(libs.firebase.storage.ktx)
     implementation(libs.firebase.analytics.ktx)
 
     // Google Maps

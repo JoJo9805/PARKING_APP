@@ -3,6 +3,7 @@ import { Device, DeviceCommand, Lot } from "../types";
 import { Cpu, DoorClosed, DoorOpen, Radio, RefreshCw, ShieldAlert, Wifi, WifiOff } from "lucide-react";
 import { ConfirmModal } from "../components/CommonModals";
 import { adminApi } from "../api/adminApi";
+import { toDate } from "../utils/time";
 
 interface Props {
   lot: Lot | null;
@@ -122,7 +123,7 @@ export function DevicesTab({ lot, commands, onSuccess, onError }: Props) {
               <span>Điều Khiển Barie Khẩn Cấp (deviceCommands)</span>
             </h3>
             <p className="text-xs text-slate-500 mt-1">
-              Phát lệnh mở barie cưỡng bức thông qua Firestore ➔ Edge Server ➔ Mạch ESP32
+              Phát lệnh mở barie qua Parking API ➔ Edge Server ➔ Mạch ESP32
             </p>
           </div>
 
@@ -348,8 +349,9 @@ export function DevicesTab({ lot, commands, onSuccess, onError }: Props) {
               ) : (
                 commands.map((cmd) => {
                   const status = cmd.status || "pending";
-                  const timeStr = cmd.createdAt?.toDate
-                    ? cmd.createdAt.toDate().toLocaleTimeString("vi-VN")
+                  const createdAt = toDate(cmd.createdAt);
+                  const timeStr = createdAt
+                    ? createdAt.toLocaleTimeString("vi-VN")
                     : "-";
 
                   return (

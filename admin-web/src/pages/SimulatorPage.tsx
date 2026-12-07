@@ -1,11 +1,5 @@
 import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
-  collection,
-  onSnapshot,
-  query,
-  where,
-} from "firebase/firestore";
-import {
   AlertTriangle,
   ArrowLeft,
   Camera,
@@ -24,14 +18,15 @@ import {
   Undo2,
   X,
 } from "lucide-react";
-import { db } from "../firebase";
 import {
+  useDeviceCommands,
   useGateEvents,
   useLot,
   useReservations,
   useSessions,
   useSlots,
 } from "../hooks/useParkingData";
+import { toMillis } from "../utils/time";
 import { Reservation, Session, Slot } from "../types";
 import {
   ackDeviceCommand,
@@ -74,6 +69,7 @@ export function SimulatorPage() {
   const { sessions } = useSessions(50);
   const { reservations } = useReservations(50);
   const { events } = useGateEvents(SIM_LOT_ID, 15);
+  const { commands } = useDeviceCommands(100);
 
   const [barrierInOpen, setBarrierInOpen] = useState(false);
   const [barrierOutOpen, setBarrierOutOpen] = useState(false);
@@ -107,7 +103,7 @@ export function SimulatorPage() {
     const now = Date.now();
     return reservations.filter((r) => {
       if (r.status !== "active") return false;
-      const expMs = r.expiresAt?.toMillis ? r.expiresAt.toMillis() : 0;
+      const expMs = toMillis(r.expiresAt);
       return !expMs || expMs > now;
     });
   }, [reservations]);
@@ -225,31 +221,21 @@ export function SimulatorPage() {
     };
   }, [appendLog, clearGateTimer]);
 
-  // Lắng nghe lệnh deviceCommands realtime (Admin mở/đóng cổng hoặc App Android auto-open)
+  // Poll device commands for requests from the Admin API and Android app.
   useEffect(() => {
-    const q = query(
-      collection(db, "deviceCommands"),
-      where("deviceId", "==", SIM_DEVICE_ID),
-      where("status", "==", "pending")
-    );
+    commands
+      .filter(command => command.deviceId === SIM_DEVICE_ID && command.status === "pending")
+      .forEach(command => {
+        if (processedCmdIdsRef.current.has(command.id)) return;
+        processedCmdIdsRef.current.add(command.id);
+        const payload = command.payload || {};
+        const dir: "in" | "out" = payload.direction === "out" ? "out" : "in";
+        const action = String(command.action || "OPEN_GATE").toUpperCase();
+        const plateInfo = payload.plate ? String(payload.plate) : "";
+        const reason = payload.reason ? String(payload.reason) : "";
 
-    const unsub = onSnapshot(q, (snap) => {
-      snap.docChanges().forEach((change) => {
-        if (change.type !== "added" && change.type !== "modified") return;
-        const cmdId = change.doc.id;
-        if (processedCmdIdsRef.current.has(cmdId)) return;
-
-        const cmd = change.doc.data() || {};
-        if (cmd.status !== "pending") return;
-
-        processedCmdIdsRef.current.add(cmdId);
-        const dir: "in" | "out" = cmd.payload?.direction === "out" ? "out" : "in";
-        const action = String(cmd.action || "OPEN_GATE").toUpperCase();
-        const plateInfo = cmd.payload?.plate ? String(cmd.payload.plate) : "";
-        const reason = cmd.payload?.reason ? String(cmd.payload.reason) : "";
-
-        ackDeviceCommand(cmdId, "sent").catch((err) => {
-          console.warn("Lỗi ack deviceCommand:", err);
+        ackDeviceCommand(command.id, "sent").catch(error => {
+          console.warn("Unable to acknowledge device command:", error);
         });
 
         if (action === "CLOSE_GATE") {
@@ -260,30 +246,28 @@ export function SimulatorPage() {
           closeBarrier(
             dir,
             "IDLE",
-            `Nhận lệnh CLOSE_GATE (${dir.toUpperCase()}) từ Cloud (#${cmdId.slice(-5)}).`
-          ).catch(() => {});
+            `Nhận lệnh CLOSE_GATE (${dir.toUpperCase()}) từ API (#${command.id.slice(-5)}).`
+          ).catch(error => console.error("Unable to close simulator barrier:", error));
         } else {
-          const line1 =
-            dir === "out"
-              ? "TAM BIET <<"
-              : cmd.payload?.assignedSlot
-              ? `MOI VAO -> O ${cmd.payload.assignedSlot}`
+          const line1 = dir === "out"
+            ? "TAM BIET <<"
+            : payload.assignedSlot
+              ? `MOI VAO -> O ${payload.assignedSlot}`
               : "MOI VAO BAI";
-          const line2 = plateInfo || (reason === "app_exit_request_auto_open" ? "APP DA XAC NHAN" : "MO CONG TU XA");
-
+          const line2 = plateInfo ||
+            (reason === "app_exit_request_auto_open" ? "APP DA XAC NHAN" : "MO CONG TU XA");
           appendLog(
             "success",
             `Nhận lệnh ${action} Cổng ${dir === "out" ? "RA" : "VÀO"}${
               reason === "app_exit_request_auto_open" ? " (Tự động mở từ App Android!)" : ""
             }${plateInfo ? ` • Biển ${plateInfo}` : ""}`
           );
-          openBarrierTemporarily(dir, [line1, line2], 4000).catch(() => {});
+          openBarrierTemporarily(dir, [line1, line2], 4000).catch(error =>
+            console.error("Unable to open simulator barrier:", error)
+          );
         }
       });
-    });
-
-    return () => unsub();
-  }, [appendLog, closeBarrier, openBarrierTemporarily]);
+  }, [commands, appendLog, closeBarrier, openBarrierTemporarily]);
 
   // Đồng bộ trạng thái Cổng RA nếu hết chờ xác nhận trên session
   useEffect(() => {
@@ -548,7 +532,7 @@ export function SimulatorPage() {
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Thay thế mô hình ESP32 vật lý • Đồng bộ trực tiếp Firestore & Cloud Functions ({SIM_LOT_ID})
+                Thay thế mô hình ESP32 vật lý • Đồng bộ qua Parking API ({SIM_LOT_ID})
               </p>
             </div>
           </div>
@@ -952,9 +936,7 @@ export function SimulatorPage() {
                   <div className="flex flex-wrap gap-2">
                     {activeSessions.map((s: Session) => {
                       const nowMs = Date.now();
-                      const expMs = s.exitRequestExpiresAt?.toMillis
-                        ? s.exitRequestExpiresAt.toMillis()
-                        : 0;
+                      const expMs = toMillis(s.exitRequestExpiresAt);
                       const hasValidReq = s.exitRequested === true && (!expMs || expMs > nowMs);
 
                       return (

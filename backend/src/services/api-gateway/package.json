@@ -1,0 +1,12 @@
+{
+  "name": "@parking/api-gateway",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node dist/services/api-gateway/main.js",
+    "dev": "tsx watch src/main.ts"
+  },
+  "dependencies": {
+    "@parking/common": "*"
+  }
+}

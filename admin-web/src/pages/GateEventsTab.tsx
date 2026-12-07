@@ -3,6 +3,7 @@ import { GateEvent, Session } from "../types";
 import { Camera, Edit3, Search } from "lucide-react";
 import { ImageLightbox } from "../components/CommonModals";
 import { ManualGateModal } from "../components/ManualGateModal";
+import { toDate } from "../utils/time";
 
 interface Props {
   events: GateEvent[];
@@ -102,8 +103,9 @@ export function GateEventsTab({ events, sessions, onSuccess, onError }: Props) {
             ) : (
               filteredEvents.map((evt) => {
                 const dir = (evt.direction || "in").toLowerCase();
-                const timeStr = evt.serverTs?.toDate
-                  ? evt.serverTs.toDate().toLocaleTimeString("vi-VN")
+                const serverTime = toDate(evt.serverTs);
+                const timeStr = serverTime
+                  ? serverTime.toLocaleTimeString("vi-VN")
                   : "-";
 
                 return (

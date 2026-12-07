@@ -6,18 +6,18 @@ import android.content.Intent
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import com.iotparking.app.MainActivity
 import com.iotparking.app.R
 import com.iotparking.app.widget.ParkingWidgetReceiver
+import com.iotparking.app.core.data.repository.ParkingApiClient
 import dagger.hilt.android.AndroidEntryPoint
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.launch
+import org.json.JSONObject
 import javax.inject.Inject
 
 @AndroidEntryPoint
@@ -30,15 +30,23 @@ class ParkingMessagingService : FirebaseMessagingService() {
     lateinit var auth: FirebaseAuth
 
     @Inject
-    lateinit var firestore: FirebaseFirestore
+    lateinit var api: ParkingApiClient
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
 
     override fun onNewToken(token: String) {
         super.onNewToken(token)
-        val uid = auth.currentUser?.uid ?: return
-        firestore.collection("users").document(uid)
-            .update("fcmTokens", FieldValue.arrayUnion(token))
+        if (auth.currentUser == null) return
+        scope.launch {
+            try {
+                api.post(
+                    "/api/v1/notifications/tokens",
+                    JSONObject().put("token", token).put("platform", "android")
+                )
+            } catch (error: Exception) {
+                android.util.Log.e("ParkingMessagingService", "Unable to register FCM token.", error)
+            }
+        }
     }
 
     override fun onMessageReceived(remoteMessage: RemoteMessage) {
@@ -60,8 +68,11 @@ class ParkingMessagingService : FirebaseMessagingService() {
         }
     }
 
+    private fun notificationId(data: Map<String, String>, fallback: String): Int =
+        (data["eventId"] ?: fallback).hashCode()
+
     private fun handleReservationChanged(data: Map<String, String>) {
-        val eventId = data["eventId"] ?: data["reservationId"] ?: return
+        val reservationId = data["reservationId"] ?: return
         val notification = NotificationCompat.Builder(this, NotificationChannels.RESERVATION)
             .setSmallIcon(R.drawable.ic_notification)
             .setContentTitle(data["title"].orEmpty())
@@ -71,7 +82,10 @@ class ParkingMessagingService : FirebaseMessagingService() {
             .build()
 
         try {
-            NotificationManagerCompat.from(this).notify(eventId.hashCode(), notification)
+            NotificationManagerCompat.from(this).notify(
+                notificationId(data, reservationId),
+                notification
+            )
         } catch (_: SecurityException) { }
     }
 
@@ -103,7 +117,7 @@ class ParkingMessagingService : FirebaseMessagingService() {
             .build()
 
         try {
-            NotificationManagerCompat.from(this).notify(sessionId.hashCode(), notification)
+            NotificationManagerCompat.from(this).notify(notificationId(data, sessionId), notification)
         } catch (_: SecurityException) { }
 
         // 2. Bật Ongoing Notification
@@ -149,7 +163,7 @@ class ParkingMessagingService : FirebaseMessagingService() {
             .build()
 
         try {
-            NotificationManagerCompat.from(this).notify(sessionId.hashCode() + 1, notification)
+            NotificationManagerCompat.from(this).notify(notificationId(data, "$sessionId:exit"), notification)
         } catch (_: SecurityException) { }
 
         // 3. Cập nhật Widget
@@ -198,7 +212,10 @@ class ParkingMessagingService : FirebaseMessagingService() {
         }
 
         try {
-            NotificationManagerCompat.from(this).notify(reservationId.hashCode(), builder.build())
+            NotificationManagerCompat.from(this).notify(
+                notificationId(data, "$reservationId:expiring"),
+                builder.build()
+            )
         } catch (_: SecurityException) { }
     }
 
@@ -216,7 +233,10 @@ class ParkingMessagingService : FirebaseMessagingService() {
             .build()
 
         try {
-            NotificationManagerCompat.from(this).notify(reservationId.hashCode(), notification)
+            NotificationManagerCompat.from(this).notify(
+                notificationId(data, "$reservationId:expired"),
+                notification
+            )
         } catch (_: SecurityException) { }
 
         ParkingWidgetReceiver.update(this)
@@ -269,7 +289,10 @@ class ParkingMessagingService : FirebaseMessagingService() {
             .build()
 
         try {
-            NotificationManagerCompat.from(this).notify(sessionId.hashCode() + 2, notification)
+            NotificationManagerCompat.from(this).notify(
+                notificationId(data, "$sessionId:planned-near"),
+                notification
+            )
         } catch (_: SecurityException) { }
     }
 
@@ -297,7 +320,10 @@ class ParkingMessagingService : FirebaseMessagingService() {
             .build()
 
         try {
-            NotificationManagerCompat.from(this).notify(System.currentTimeMillis().toInt(), notification)
+            NotificationManagerCompat.from(this).notify(
+                notificationId(data, System.currentTimeMillis().toString()),
+                notification
+            )
         } catch (_: SecurityException) { }
     }
 }

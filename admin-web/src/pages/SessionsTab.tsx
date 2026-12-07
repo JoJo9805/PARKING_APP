@@ -3,6 +3,7 @@ import { Session } from "../types";
 import { Car, CheckCircle2, Clock, DoorClosed, Eye, Search } from "lucide-react";
 import { ImageLightbox } from "../components/CommonModals";
 import { adminApi } from "../api/adminApi";
+import { toDate } from "../utils/time";
 
 interface Props {
   sessions: Session[];
@@ -126,11 +127,13 @@ export function SessionsTab({ sessions, isLoading, onSuccess, onError }: Props) 
             ) : (
               filteredSessions.map((s) => {
                 const isActive = s.status === "active";
-                const entryStr = s.entryTime?.toDate
-                  ? s.entryTime.toDate().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
+                const entryTime = toDate(s.entryTime);
+                const exitTime = toDate(s.exitTime);
+                const entryStr = entryTime
+                  ? entryTime.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
                   : "-";
-                const exitStr = s.exitTime?.toDate
-                  ? s.exitTime.toDate().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
+                const exitStr = exitTime
+                  ? exitTime.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
                   : "-";
 
                 return (

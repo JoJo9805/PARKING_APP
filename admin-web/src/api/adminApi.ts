@@ -1,57 +1,38 @@
-import {
-  callAdminOpenGate,
-  callAdminCorrectPlate,
-  callAdminDismissGateEvent,
-  callAdminCloseSession,
-  callAdminAdjustBalance,
-  callAdminRefundDeposit,
-  callAdminCreateReservation,
-  callAdminCancelReservation,
-} from "../firebase";
+import { apiJson, parkingApi } from "./parkingApi";
 
-function formatError(err: any): Error {
-  const code = String(err?.code || "").replace(/^functions\//, "");
-  const details = err?.details || {};
-  let message = err?.message || "Đã xảy ra lỗi không xác định.";
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === "object" && value !== null;
+}
 
-  if (code === "permission-denied") {
-    message = "Bạn không có quyền thực hiện thao tác này (cần quyền Admin).";
-  } else if (code === "unauthenticated") {
-    message = "Phiên đăng nhập đã hết hạn. Vui lòng đăng nhập lại.";
-  } else if (code === "not-found") {
-    const rawMsg = typeof err?.message === "string" ? err.message.trim() : "";
-    if (rawMsg && rawMsg.toLowerCase() !== "not-found" && rawMsg.toUpperCase() !== "NOT_FOUND") {
-      message = rawMsg;
-    } else {
-      message =
-        "Không tìm thấy dữ liệu hoặc Cloud Function yêu cầu (hãy đảm bảo đã build và khởi động lại Firebase Emulator).";
-    }
-  } else if (code === "failed-precondition") {
-    if (details.reason === "NEGATIVE_BALANCE") {
-      message = "Ví của người dùng đang bị âm tiền.";
-    } else if (details.reason === "INSUFFICIENT_BALANCE") {
-      message = "Số dư không đủ để thực hiện thao tác.";
-    } else {
-      message = err.message || "Điều kiện thực hiện không hợp lệ.";
-    }
-  } else if (code === "invalid-argument" || code === "resource-exhausted" || code === "already-exists") {
-    message = err.message || "Dữ liệu không hợp lệ hoặc không đủ tài nguyên.";
+function errorMessage(error: unknown): string {
+  if (isRecord(error) && typeof error.message === "string") return error.message;
+  return "Yêu cầu quản trị không thành công.";
+}
+
+async function adminRequest<T>(path: string, init: RequestInit): Promise<T> {
+  try {
+    return await parkingApi<T>(path, init);
+  } catch (error) {
+    throw new Error(errorMessage(error));
   }
-
-  return new Error(message);
 }
 
 export const adminApi = {
-  async openGate(deviceId?: string, direction?: "in" | "out", action: "OPEN_GATE" | "CLOSE_GATE" = "OPEN_GATE") {
-    try {
-      const res = await callAdminOpenGate({ deviceId, direction, action });
-      return res.data;
-    } catch (err) {
-      throw formatError(err);
-    }
+  openGate(deviceId?: string, direction: "in" | "out" = "in", action: "OPEN_GATE" | "CLOSE_GATE" = "OPEN_GATE") {
+    return adminRequest<{ commandId: string }>(
+      "/api/v1/admin/device-commands",
+      apiJson("POST", {
+        deviceId: deviceId || "ESP32_PARKING_01",
+        action,
+        payload: {
+          direction,
+          reason: action === "CLOSE_GATE" ? "admin_manual_close" : "admin_manual_open",
+        },
+      })
+    );
   },
 
-  async correctPlate(
+  correctPlate(
     gateEventId: string,
     newPlateDisplay: string,
     options?: {
@@ -61,25 +42,22 @@ export const adminApi = {
       openGate?: boolean;
     }
   ) {
-    try {
-      const res = await callAdminCorrectPlate({
-        gateEventId,
-        newPlateDisplay,
-        ...(options || {}),
-      });
-      return res.data;
-    } catch (err) {
-      throw formatError(err);
-    }
+    return adminRequest<{
+      plateDisplay: string;
+      assignedSlotId?: string;
+      fee?: number;
+      gateOpened?: boolean;
+    }>(
+      `/api/v1/admin/gate-events/${encodeURIComponent(gateEventId)}/correct`,
+      apiJson("POST", { newPlateDisplay, ...options })
+    );
   },
 
-  async dismissGateEvent(gateEventId: string, reason?: string) {
-    try {
-      const res = await callAdminDismissGateEvent({ gateEventId, reason });
-      return res.data;
-    } catch (err) {
-      throw formatError(err);
-    }
+  dismissGateEvent(gateEventId: string, reason?: string) {
+    return adminRequest<{ ok: boolean }>(
+      `/api/v1/admin/gate-events/${encodeURIComponent(gateEventId)}/dismiss`,
+      apiJson("POST", { reason })
+    );
   },
 
   async recaptureGate(gateEventId: string, direction: "in" | "out"): Promise<{
@@ -92,74 +70,71 @@ export const adminApi = {
     isValid: boolean;
     latencyMs: number;
   }> {
-    const res = await fetch("http://127.0.0.1:8000/debug/recapture-gate", {
+    const response = await fetch("http://127.0.0.1:8000/debug/recapture-gate", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({
-        gateEventId,
-        direction: direction.toUpperCase(),
-      }),
+      body: JSON.stringify({ gateEventId, direction: direction.toUpperCase() }),
     });
-    const data = await res.json();
-    if (!res.ok) {
-      throw new Error(data.detail || "Không thể chụp lại ảnh từ Camera IP.");
+    const body = await response.json();
+    if (!response.ok) {
+      throw new Error(body.detail || "Không thể chụp lại ảnh từ Camera IP.");
     }
-    return data;
+    return body;
   },
 
-  async closeSession(params: {
+  closeSession(params: {
     sessionId: string;
     exitTimeMs?: number;
     waiveFee?: boolean;
     closeReason?: string;
   }) {
-    try {
-      const res = await callAdminCloseSession(params);
-      return res.data;
-    } catch (err) {
-      throw formatError(err);
-    }
+    return adminRequest<{
+      fee: number;
+      amountCharged: number;
+      depositRefund: number;
+      invoiceId: string;
+    }>(
+      `/api/v1/admin/sessions/${encodeURIComponent(params.sessionId)}/close`,
+      apiJson("POST", {
+        exitTimeMs: params.exitTimeMs,
+        waiveFee: params.waiveFee,
+        closeReason: params.closeReason,
+      })
+    );
   },
 
-  async adjustBalance(targetUid: string, deltaAmount: number, reason?: string) {
-    try {
-      const res = await callAdminAdjustBalance({ targetUid, deltaAmount, reason });
-      return res.data;
-    } catch (err) {
-      throw formatError(err);
-    }
+  adjustBalance(targetUid: string, deltaAmount: number, reason?: string) {
+    return adminRequest<{ balanceAfter: number; transactionId: string }>(
+      `/api/v1/admin/users/${encodeURIComponent(targetUid)}/wallet-adjustments`,
+      apiJson("POST", { deltaAmount, reason })
+    );
   },
 
-  async refundDeposit(reservationId: string, reason?: string) {
-    try {
-      const res = await callAdminRefundDeposit({ reservationId, reason });
-      return res.data;
-    } catch (err) {
-      throw formatError(err);
-    }
+  refundDeposit(reservationId: string, reason?: string) {
+    return adminRequest<{ balanceAfter: number; transactionId: string }>(
+      `/api/v1/admin/reservations/${encodeURIComponent(reservationId)}/refund-deposit`,
+      apiJson("POST", { reason })
+    );
   },
 
-  async createReservation(params: {
+  createReservation(params: {
     plateDisplay: string;
     lotId?: string;
     slotId?: string;
     holdMinutes?: number;
   }) {
-    try {
-      const res = await callAdminCreateReservation(params);
-      return res.data;
-    } catch (err) {
-      throw formatError(err);
-    }
+    return adminRequest<{
+      reservationId: string;
+      slotId: string;
+      plateDisplay: string;
+      expiresAtMs: number;
+    }>("/api/v1/admin/reservations", apiJson("POST", params));
   },
 
-  async cancelReservation(reservationId: string, reason?: string) {
-    try {
-      const res = await callAdminCancelReservation({ reservationId, reason });
-      return res.data;
-    } catch (err) {
-      throw formatError(err);
-    }
+  cancelReservation(reservationId: string, reason?: string) {
+    return adminRequest<{ reservationId: string; slotId: string; refundedAmount: number }>(
+      `/api/v1/admin/reservations/${encodeURIComponent(reservationId)}/cancel`,
+      apiJson("POST", { reason })
+    );
   },
 };
-

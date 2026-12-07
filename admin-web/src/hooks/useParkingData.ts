@@ -1,16 +1,7 @@
-import { useEffect, useState } from "react";
-import {
-  collection,
-  doc,
-  onSnapshot,
-  query,
-  where,
-  orderBy,
-  limit,
-  updateDoc,
-} from "firebase/firestore";
+import { useCallback, useEffect, useState } from "react";
 import { ref, getDownloadURL } from "firebase/storage";
-import { db, storage } from "../firebase";
+import { parkingApi, apiJson } from "../api/parkingApi";
+import { storage } from "../firebase";
 import {
   Lot,
   Slot,
@@ -23,260 +14,132 @@ import {
   DeviceCommand,
 } from "../types";
 
-export function useLot(lotId = "lot_live_01") {
-  const [lot, setLot] = useState<Lot | null>(null);
+function useApiPoll<T>(label: string, fetchData: () => Promise<T>) {
+  const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(true);
 
   useEffect(() => {
-    const unsub = onSnapshot(
-      doc(db, "lots", lotId),
-      (snap) => {
-        if (snap.exists()) {
-          setLot({ id: snap.id, ...(snap.data() as any) });
+    let active = true;
+    let timer: ReturnType<typeof setTimeout>;
+    const refresh = async () => {
+      try {
+        const next = await fetchData();
+        if (active) setData(next);
+      } catch (error) {
+        console.error(`Unable to load ${label} from parking API:`, error);
+      } finally {
+        if (active) {
+          setLoading(false);
+          timer = setTimeout(() => void refresh(), 5_000);
         }
-        setLoading(false);
-      },
-      (err) => {
-        console.error("Lỗi khi theo dõi lot:", err);
-        setLoading(false);
       }
-    );
-    return () => unsub();
-  }, [lotId]);
+    };
+    void refresh();
+    return () => {
+      active = false;
+      clearTimeout(timer);
+    };
+  }, [fetchData, label]);
+
+  return { data, loading };
+}
+
+function items<T>(response: { items?: T[] }): T[] {
+  return response.items || [];
+}
+
+export function useLot(lotId = "lot_live_01") {
+  const fetchLot = useCallback(
+    async () => parkingApi<Lot>(`/api/v1/lots/${encodeURIComponent(lotId)}`),
+    [lotId]
+  );
+  const { data: lot = null, loading } = useApiPoll<Lot | null>("lot", fetchLot);
 
   const updateConfig = async (newConfig: Partial<Lot>) => {
-    await updateDoc(doc(db, "lots", lotId), newConfig as any);
+    await parkingApi(
+      `/api/v1/admin/lots/${encodeURIComponent(lotId)}`,
+      apiJson("PUT", newConfig)
+    );
   };
 
   return { lot, loading, updateConfig };
 }
 
 export function useSlots(lotId = "lot_live_01") {
-  const [slots, setSlots] = useState<Slot[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const unsub = onSnapshot(
-      collection(db, "lots", lotId, "slots"),
-      (snap) => {
-        const list: Slot[] = [];
-        snap.forEach((d) => {
-          list.push({ id: d.id, ...(d.data() as any) });
-        });
-        list.sort((a, b) => a.id.localeCompare(b.id));
-        setSlots(list);
-        setLoading(false);
-      },
-      (err) => {
-        console.error("Lỗi khi theo dõi slots:", err);
-        setLoading(false);
-      }
-    );
-    return () => unsub();
-  }, [lotId]);
-
+  const fetchSlots = useCallback(
+    async () => items(await parkingApi<{ items: Slot[] }>(
+      `/api/v1/lots/${encodeURIComponent(lotId)}/slots`
+    )),
+    [lotId]
+  );
+  const { data: slots = [], loading } = useApiPoll("slots", fetchSlots);
   return { slots, loading };
 }
 
 export function useGateEvents(lotId = "lot_live_01", max = 50) {
-  const [events, setEvents] = useState<GateEvent[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const q = query(
-      collection(db, "gateEvents"),
-      where("lotId", "==", lotId),
-      orderBy("serverTs", "desc"),
-      limit(max)
-    );
-
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list: GateEvent[] = [];
-        snap.forEach((d) => {
-          list.push({ id: d.id, ...(d.data() as any) });
-        });
-        setEvents(list);
-        setLoading(false);
-      },
-      (err) => {
-        console.warn("Thử fallback không index cho gateEvents:", err.message);
-        // Fallback đơn giản nếu index chưa kịp build trên dev
-        const fallbackQuery = query(collection(db, "gateEvents"), limit(max));
-        onSnapshot(fallbackQuery, (fSnap) => {
-          const list: GateEvent[] = [];
-          fSnap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-          setEvents(list);
-          setLoading(false);
-        });
-      }
-    );
-    return () => unsub();
+  const fetchEvents = useCallback(async () => {
+    const query = new URLSearchParams({ lotId, limit: String(max) });
+    return items(await parkingApi<{ items: GateEvent[] }>(
+      `/api/v1/admin/gate-events?${query}`
+    ));
   }, [lotId, max]);
-
+  const { data: events = [], loading } = useApiPoll("gate events", fetchEvents);
   return { events, loading };
 }
 
 export function useSessions(max = 50) {
-  const [sessions, setSessions] = useState<Session[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const q = query(collection(db, "sessions"), orderBy("entryTime", "desc"), limit(max));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list: Session[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-        setSessions(list);
-        setLoading(false);
-      },
-      (err) => {
-        console.error("Lỗi khi theo dõi sessions:", err);
-        const fallbackQ = query(collection(db, "sessions"), limit(max));
-        onSnapshot(fallbackQ, (fSnap) => {
-          const list: Session[] = [];
-          fSnap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-          setSessions(list);
-          setLoading(false);
-        });
-      }
-    );
-    return () => unsub();
-  }, [max]);
-
+  const fetchSessions = useCallback(async () =>
+    items(await parkingApi<{ items: Session[] }>("/api/v1/admin/sessions"))
+      .slice(0, max), [max]);
+  const { data: sessions = [], loading } = useApiPoll("sessions", fetchSessions);
   return { sessions, loading };
 }
 
 export function useReservations(max = 50) {
-  const [reservations, setReservations] = useState<Reservation[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const q = query(collection(db, "reservations"), orderBy("createdAt", "desc"), limit(max));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list: Reservation[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-        setReservations(list);
-        setLoading(false);
-      },
-      () => {
-        const fallbackQ = query(collection(db, "reservations"), limit(max));
-        onSnapshot(fallbackQ, (fSnap) => {
-          const list: Reservation[] = [];
-          fSnap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-          setReservations(list);
-          setLoading(false);
-        });
-      }
-    );
-    return () => unsub();
-  }, [max]);
-
+  const fetchReservations = useCallback(async () =>
+    items(await parkingApi<{ items: Reservation[] }>("/api/v1/admin/reservations"))
+      .slice(0, max), [max]);
+  const { data: reservations = [], loading } =
+    useApiPoll("reservations", fetchReservations);
   return { reservations, loading };
 }
 
 export function useUsers(max = 50) {
-  const [users, setUsers] = useState<UserAccount[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const q = query(collection(db, "users"), limit(max));
-    const unsub = onSnapshot(q, (snap) => {
-      const list: UserAccount[] = [];
-      snap.forEach((d) => list.push({ uid: d.id, ...(d.data() as any) }));
-      setUsers(list);
-      setLoading(false);
-    });
-    return () => unsub();
-  }, [max]);
-
+  const fetchUsers = useCallback(async () =>
+    items(await parkingApi<{ items: UserAccount[] }>("/api/v1/admin/users"))
+      .slice(0, max), [max]);
+  const { data: users = [], loading } = useApiPoll("users", fetchUsers);
   return { users, loading };
 }
 
 export function useDevices() {
-  const [devices, setDevices] = useState<Device[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const unsub = onSnapshot(collection(db, "devices"), (snap) => {
-      const list: Device[] = [];
-      snap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-      setDevices(list);
-      setLoading(false);
-    });
-    return () => unsub();
-  }, []);
-
+  const fetchDevices = useCallback(async () =>
+    items(await parkingApi<{ items: Device[] }>("/api/v1/admin/devices")), []);
+  const { data: devices = [], loading } = useApiPoll("devices", fetchDevices);
   return { devices, loading };
 }
 
 export function useDeviceCommands(max = 20) {
-  const [commands, setCommands] = useState<DeviceCommand[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const q = query(collection(db, "deviceCommands"), orderBy("createdAt", "desc"), limit(max));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list: DeviceCommand[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-        setCommands(list);
-        setLoading(false);
-      },
-      () => {
-        const fbQ = query(collection(db, "deviceCommands"), limit(max));
-        onSnapshot(fbQ, (fSnap) => {
-          const list: DeviceCommand[] = [];
-          fSnap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-          setCommands(list);
-          setLoading(false);
-        });
-      }
-    );
-    return () => unsub();
+  const fetchCommands = useCallback(async () => {
+    const query = new URLSearchParams({ limit: String(max) });
+    return items(await parkingApi<{ items: DeviceCommand[] }>(
+      `/api/v1/admin/device-commands?${query}`
+    ));
   }, [max]);
-
+  const { data: commands = [], loading } =
+    useApiPoll("device commands", fetchCommands);
   return { commands, loading };
 }
 
 export function useTransactions(max = 100) {
-  const [transactions, setTransactions] = useState<Transaction[]>([]);
-  const [loading, setLoading] = useState(true);
-
-  useEffect(() => {
-    const q = query(collection(db, "transactions"), orderBy("createdAt", "desc"), limit(max));
-    const unsub = onSnapshot(
-      q,
-      (snap) => {
-        const list: Transaction[] = [];
-        snap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-        setTransactions(list);
-        setLoading(false);
-      },
-      () => {
-        const fbQ = query(collection(db, "transactions"), limit(max));
-        onSnapshot(fbQ, (fSnap) => {
-          const list: Transaction[] = [];
-          fSnap.forEach((d) => list.push({ id: d.id, ...(d.data() as any) }));
-          setTransactions(list);
-          setLoading(false);
-        });
-      }
-    );
-    return () => unsub();
-  }, [max]);
-
+  const fetchTransactions = useCallback(async () =>
+    items(await parkingApi<{ items: Transaction[] }>("/api/v1/admin/transactions"))
+      .slice(0, max), [max]);
+  const { data: transactions = [], loading } =
+    useApiPoll("transactions", fetchTransactions);
   return { transactions, loading };
 }
 
-/**
- * Hook tải URL ảnh từ Firebase Storage hoặc trả về URL trực tiếp.
- */
 export function useStorageUrl(imagePathOrUrl?: string) {
   const [url, setUrl] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
@@ -284,29 +147,30 @@ export function useStorageUrl(imagePathOrUrl?: string) {
   useEffect(() => {
     if (!imagePathOrUrl) {
       setUrl(null);
+      setLoading(false);
       return;
     }
-
-    if (imagePathOrUrl.startsWith("http://") || imagePathOrUrl.startsWith("https://") || imagePathOrUrl.startsWith("data:")) {
+    if (/^(https?:|data:)/i.test(imagePathOrUrl)) {
       setUrl(imagePathOrUrl);
+      setLoading(false);
       return;
     }
 
-    // Nếu là đường dẫn tương đối trong Storage (ví dụ "gate/2026-11-12/...jpg")
+    let active = true;
     setLoading(true);
-    const storageRef = ref(storage, imagePathOrUrl);
-    getDownloadURL(storageRef)
-      .then((downloadUrl) => {
-        setUrl(downloadUrl);
-        setLoading(false);
+    getDownloadURL(ref(storage, imagePathOrUrl))
+      .then(downloadUrl => {
+        if (active) setUrl(downloadUrl);
       })
-      .catch((err) => {
-        console.warn(`Không thể tải URL ảnh từ storage (${imagePathOrUrl}):`, err.message);
-        setUrl(null);
-        setLoading(false);
+      .catch(error => {
+        console.warn(`Unable to load Firebase Storage URL (${imagePathOrUrl}):`, error);
+        if (active) setUrl(null);
+      })
+      .finally(() => {
+        if (active) setLoading(false);
       });
+    return () => { active = false; };
   }, [imagePathOrUrl]);
 
   return { url, loading };
 }
-

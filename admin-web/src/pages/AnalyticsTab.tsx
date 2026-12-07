@@ -1,6 +1,7 @@
 import React, { useMemo } from "react";
 import { GateEvent, Reservation, Session, Transaction } from "../types";
 import { BarChart3, Camera, CheckCircle2, TrendingUp, Wallet, XCircle } from "lucide-react";
+import { toMillis } from "../utils/time";
 
 interface Props {
   transactions: Transaction[];
@@ -66,7 +67,7 @@ export function AnalyticsTab({ transactions, reservations, events, sessions, isL
     transactions
       .filter((t) => t.type === "parking_fee")
       .forEach((t) => {
-        const ms = t.createdAt?.toMillis ? t.createdAt.toMillis() : t.createdAt || 0;
+        const ms = toMillis(t.createdAt);
         if (!ms) return;
         const d = new Date(ms);
         const key = `${d.getDate()}/${d.getMonth() + 1}`;
@@ -205,7 +206,7 @@ export function AnalyticsTab({ transactions, reservations, events, sessions, isL
           </div>
 
           <p className="text-[11px] text-slate-400 mt-4">
-            Dữ liệu được cập nhật theo thời gian thực từ Firestore.
+            Dữ liệu được cập nhật định kỳ từ Parking API.
           </p>
         </div>
       </div>

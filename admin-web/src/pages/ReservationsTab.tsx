@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { Lot, Reservation, Slot } from "../types";
 import { Ban, CalendarCheck, PlusCircle, RotateCcw, Search } from "lucide-react";
 import { adminApi } from "../api/adminApi";
+import { toDate } from "../utils/time";
 
 interface Props {
   reservations: Reservation[];
@@ -264,11 +265,13 @@ export function ReservationsTab({ reservations, lot, slots, onSuccess, onError }
             ) : (
               filtered.map((r) => {
                 const isForfeited = r.depositStatus === "forfeited";
-                const createdStr = r.createdAt?.toDate
-                  ? r.createdAt.toDate().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
+                const createdAt = toDate(r.createdAt);
+                const expiresAt = toDate(r.expiresAt);
+                const createdStr = createdAt
+                  ? createdAt.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
                   : "-";
-                const expiresStr = r.expiresAt?.toDate
-                  ? r.expiresAt.toDate().toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
+                const expiresStr = expiresAt
+                  ? expiresAt.toLocaleTimeString("vi-VN", { hour: "2-digit", minute: "2-digit" })
                   : "-";
 
                 return (

@@ -9,7 +9,8 @@ import com.google.firebase.auth.FirebaseAuthUserCollisionException
 import com.google.firebase.auth.FirebaseAuthWeakPasswordException
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.userProfileChangeRequest
-import com.google.firebase.firestore.FirebaseFirestore
+import com.iotparking.app.core.data.repository.ParkingApiClient
+import org.json.JSONObject
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
@@ -46,7 +47,7 @@ enum class PasswordStrength {
 @HiltViewModel
 class AuthViewModel @Inject constructor(
     private val firebaseAuth: FirebaseAuth,
-    private val firestore: FirebaseFirestore
+    private val api: ParkingApiClient
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(AuthUiState())
@@ -298,22 +299,17 @@ class AuthViewModel @Inject constructor(
 
     private suspend fun ensureUserDocumentExists(user: FirebaseUser) {
         try {
-            val docRef = firestore.collection("users").document(user.uid)
-            val snapshot = docRef.get().await()
-            if (!snapshot.exists()) {
-                val userData = hashMapOf<String, Any>(
-                    "email" to (user.email ?: ""),
-                    "displayName" to (user.displayName ?: user.email?.substringBefore("@") ?: "User"),
-                    "walletBalance" to 0L,
-                    "fcmTokens" to emptyList<String>(),
-                    "locale" to "vi",
-                    "defaultPlannedDurationMin" to 60,
-                    "createdAt" to System.currentTimeMillis()
+            api.patch(
+                "/api/v1/users/me",
+                JSONObject().put(
+                    "displayName",
+                    user.displayName ?: user.email?.substringBefore("@") ?: "User"
                 )
-                docRef.set(userData).await()
-            }
-        } catch (_: Exception) {
-            // Không chặn luồng nếu Firestore chưa sẵn sàng
+            )
+        } catch (error: kotlinx.coroutines.CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            android.util.Log.e("AuthViewModel", "Unable to initialize user profile.", error)
         }
     }
 }

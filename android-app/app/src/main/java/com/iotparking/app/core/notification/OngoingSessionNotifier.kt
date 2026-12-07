@@ -13,16 +13,18 @@ import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.edit
 import androidx.datastore.preferences.core.stringPreferencesKey
 import com.google.firebase.auth.FirebaseAuth
-import com.google.firebase.firestore.FirebaseFirestore
 import com.iotparking.app.R
+import com.iotparking.app.core.data.repository.ParkingApiClient
+import com.iotparking.app.core.data.repository.longValue
+import com.iotparking.app.core.data.repository.stringValue
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.tasks.await
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -39,7 +41,7 @@ import javax.inject.Singleton
 class OngoingSessionNotifier @Inject constructor(
     @ApplicationContext private val context: Context,
     private val dataStore: DataStore<Preferences>,
-    private val firestore: FirebaseFirestore,
+    private val api: ParkingApiClient,
     private val auth: FirebaseAuth
 ) {
 
@@ -173,21 +175,14 @@ class OngoingSessionNotifier @Inject constructor(
         }
 
         try {
-            val sessionsSnapshot = firestore.collection("sessions")
-                .whereEqualTo("uid", uid)
-                .whereEqualTo("status", "active")
-                .limit(1)
-                .get()
-                .await()
-
-            if (sessionsSnapshot.isEmpty) {
+            val session = api.get("/api/v1/sessions/me/active").optJSONObject("session")
+            if (session == null) {
                 cancel()
                 clearDismissed()
                 return
             }
 
-            val session = sessionsSnapshot.documents.first()
-            val sessionId = session.id
+            val sessionId = session.stringValue("id")
             val dismissedId = dataStore.data
                 .map { it[KEY_DISMISSED_SESSION] }
                 .first()
@@ -196,14 +191,18 @@ class OngoingSessionNotifier @Inject constructor(
             if (dismissedId == sessionId) return
 
             // Hiển thị lại nếu cần
-            val lotName = session.getString("lotName") ?: ""
-            val slotCode = session.getString("slotCode") ?: ""
-            val entryTime = session.getTimestamp("entryTime")
-            val entryMillis = entryTime?.toDate()?.time ?: System.currentTimeMillis()
+            val lotName = session.stringValue("lotName")
+            val slotCode = session.stringValue(
+                "actualSlotId",
+                session.stringValue("assignedSlotId")
+            )
+            val entryMillis = session.longValue("entryTime", System.currentTimeMillis())
 
             showNotification(sessionId, lotName, slotCode, entryMillis)
-        } catch (_: Exception) {
-            // Lỗi mạng — giữ nguyên trạng thái thông báo hiện tại
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            android.util.Log.w("OngoingSessionNotifier", "Unable to reconcile active session notification.", error)
         }
     }
 }

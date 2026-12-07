@@ -3,14 +3,14 @@ package com.iotparking.app.core.data.repository
 import com.google.firebase.auth.FirebaseAuth
 import com.google.firebase.auth.FirebaseUser
 import com.google.firebase.auth.UserProfileChangeRequest
-import com.google.firebase.firestore.FieldValue
-import com.google.firebase.firestore.FirebaseFirestore
 import com.google.firebase.messaging.FirebaseMessaging
 import com.iotparking.app.core.data.datasource.PreferencesDataStore
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.channels.awaitClose
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.callbackFlow
 import kotlinx.coroutines.tasks.await
+import org.json.JSONObject
 import javax.inject.Inject
 import javax.inject.Singleton
 
@@ -30,7 +30,7 @@ interface AuthRepository {
 @Singleton
 class AuthRepositoryImpl @Inject constructor(
     private val auth: FirebaseAuth,
-    private val firestore: FirebaseFirestore,
+    private val api: ParkingApiClient,
     private val preferencesDataStore: PreferencesDataStore
 ) : AuthRepository {
 
@@ -52,6 +52,7 @@ class AuthRepositoryImpl @Inject constructor(
         return try {
             val result = auth.signInWithEmailAndPassword(email, pass).await()
             val user = result.user ?: throw Exception("Đăng nhập thất bại")
+            registerCurrentFcmToken()
             Result.success(user)
         } catch (e: Exception) {
             Result.failure(e)
@@ -69,17 +70,11 @@ class AuthRepositoryImpl @Inject constructor(
                 .build()
             user.updateProfile(profileUpdates).await()
 
-            // Tạo document trong Firestore users/{uid}
-            val userData = hashMapOf<String, Any>(
-                "email" to email,
-                "displayName" to displayName,
-                "walletBalance" to 0L,
-                "fcmTokens" to emptyList<String>(),
-                "locale" to "vi",
-                "defaultPlannedDurationMin" to 60,
-                "createdAt" to System.currentTimeMillis()
+            api.patch(
+                "/api/v1/users/me",
+                JSONObject().put("displayName", displayName)
             )
-            firestore.collection("users").document(user.uid).set(userData).await()
+            registerCurrentFcmToken()
 
             // Gửi email xác minh
             user.sendEmailVerification()
@@ -123,12 +118,12 @@ class AuthRepositoryImpl @Inject constructor(
             if (uid != null) {
                 try {
                     val token = FirebaseMessaging.getInstance().token.await()
-                    firestore.collection("users").document(uid).update(
-                        "fcmTokens", FieldValue.arrayRemove(token)
-                    ).await()
+                    api.delete("/api/v1/notifications/tokens", JSONObject().put("token", token))
                     FirebaseMessaging.getInstance().deleteToken().await()
-                } catch (_: Exception) {
-                    // Tiếp tục sign out ngay cả khi xóa token lỗi
+                } catch (error: CancellationException) {
+                    throw error
+                } catch (error: Exception) {
+                    android.util.Log.w("AuthRepository", "Unable to unregister FCM token.", error)
                 }
             }
             preferencesDataStore.clearSessionData()
@@ -136,6 +131,20 @@ class AuthRepositoryImpl @Inject constructor(
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)
+        }
+    }
+
+    private suspend fun registerCurrentFcmToken() {
+        try {
+            val token = FirebaseMessaging.getInstance().token.await()
+            api.post(
+                "/api/v1/notifications/tokens",
+                JSONObject().put("token", token).put("platform", "android")
+            )
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Exception) {
+            android.util.Log.w("AuthRepository", "Unable to register FCM token.", error)
         }
     }
 

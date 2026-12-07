@@ -1,0 +1,12 @@
+{
+  "name": "@parking/notification-service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node dist/services/notification-service/main.js",
+    "dev": "tsx watch src/main.ts"
+  },
+  "dependencies": {
+    "@parking/common": "*"
+  }
+}

@@ -1,0 +1,12 @@
+{
+  "name": "@parking/parking-service",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node dist/services/parking-service/main.js",
+    "dev": "tsx watch src/main.ts"
+  },
+  "dependencies": {
+    "@parking/common": "*"
+  }
+}

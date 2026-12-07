@@ -2,6 +2,7 @@ import React, { useState } from "react";
 import { UserAccount } from "../types";
 import { AlertCircle, DollarSign, PlusCircle, Search, Users, Wallet } from "lucide-react";
 import { adminApi } from "../api/adminApi";
+import { toDate } from "../utils/time";
 
 interface Props {
   users: UserAccount[];
@@ -103,8 +104,9 @@ export function UsersTab({ users, isLoading, onSuccess, onError }: Props) {
               filtered.map((u) => {
                 const balance = Number(u.walletBalance || 0);
                 const isNegative = balance < 0;
-                const createdStr = u.createdAt?.toDate
-                  ? u.createdAt.toDate().toLocaleDateString("vi-VN")
+                const createdAt = toDate(u.createdAt);
+                const createdStr = createdAt
+                  ? createdAt.toLocaleDateString("vi-VN")
                   : "-";
 
                 return (

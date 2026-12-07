@@ -2,6 +2,7 @@ import React, { useEffect, useRef, useState } from "react";
 import { GateEvent, Session } from "../types";
 import { AlertTriangle, Camera, Car, CheckCircle2, DoorOpen, RefreshCw, Search, X } from "lucide-react";
 import { adminApi } from "../api/adminApi";
+import { toDate } from "../utils/time";
 
 interface Props {
   event: GateEvent | null;
@@ -153,8 +154,9 @@ export function ManualGateModal({
 
   if (!event) return null;
 
-  const timeStr = event.serverTs?.toDate
-    ? event.serverTs.toDate().toLocaleTimeString("vi-VN")
+  const serverTime = toDate(event.serverTs);
+  const timeStr = serverTime
+    ? serverTime.toLocaleTimeString("vi-VN")
     : "Vừa xong";
 
   const filteredActiveSessions = activeSessions
@@ -438,8 +440,9 @@ export function ManualGateModal({
                 <div className="max-h-48 overflow-y-auto space-y-2 pr-1">
                   {filteredActiveSessions.map((s) => {
                     const isSelected = selectedSessionId === s.id;
-                    const entryTimeStr = s.entryTime?.toDate
-                      ? s.entryTime.toDate().toLocaleTimeString("vi-VN", {
+                    const entryTime = toDate(s.entryTime);
+                    const entryTimeStr = entryTime
+                      ? entryTime.toLocaleTimeString("vi-VN", {
                           hour: "2-digit",
                           minute: "2-digit",
                         })
