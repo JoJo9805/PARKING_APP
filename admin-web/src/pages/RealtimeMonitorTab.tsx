@@ -23,7 +23,7 @@ export function RealtimeMonitorTab({ lot, slots }: Props) {
           <div className="flex items-baseline justify-between mt-2">
             <span className="text-3xl font-black text-slate-800">{slots.length || lot?.totalSlots || 4}</span>
           </div>
-          <p className="text-xs text-slate-400 mt-2">Bãi: {lot?.name || "Bãi Live ESP32"}</p>
+          <p className="text-xs text-slate-400 mt-2">Bãi: {lot?.name || "Bãi Đỗ Mô Phỏng"}</p>
         </div>
 
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-sm">
@@ -68,7 +68,7 @@ export function RealtimeMonitorTab({ lot, slots }: Props) {
               </span>
             </div>
             <p className="text-xs text-slate-500 mt-1">
-              Dữ liệu đồng bộ trực tiếp từ cảm biến tiệm cận ESP32 & camera nhận diện biển số
+              Dữ liệu đồng bộ thời gian thực từ Web Giả lập Bãi đỗ (cảm biến IR &amp; cổng vào/ra)
             </p>
           </div>
 

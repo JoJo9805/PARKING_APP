@@ -38,6 +38,7 @@ import { ManualGateModal } from "./components/ManualGateModal";
 
 type Tab =
   | "realtime"
+  | "simulator"
   | "gate-events"
   | "sessions"
   | "reservations"
@@ -94,11 +95,12 @@ function DashboardContent() {
         <nav className="flex-1 p-4 space-y-1.5 overflow-y-auto">
           {[
             { id: "realtime", label: "1. Giám sát Realtime", icon: LayoutDashboard },
-            { id: "gate-events", label: "2. Sự kiện & OCR", icon: Camera },
-            { id: "sessions", label: "3. Quản lý Phiên đỗ", icon: Car },
-            { id: "reservations", label: "4. Đặt chỗ & Cọc", icon: CalendarCheck },
-            { id: "pricing", label: "5. Cấu hình Bãi & Giá", icon: Settings },
-            { id: "devices", label: "6. Điều khiển Thiết bị", icon: Cpu },
+            { id: "simulator", label: "2. Web Giả lập Bãi đỗ", icon: Radio },
+            { id: "gate-events", label: "3. Sự kiện & Biển số", icon: Camera },
+            { id: "sessions", label: "4. Quản lý Phiên đỗ", icon: Car },
+            { id: "reservations", label: "5. Đặt chỗ & Giữ chỗ", icon: CalendarCheck },
+            { id: "pricing", label: "6. Cấu hình Bãi & Giá", icon: Settings },
+            { id: "devices", label: "7. Điều khiển Cổng & Barie", icon: Cpu },
           ].map((item) => {
             const Icon = item.icon;
             const active = activeTab === item.id;
@@ -119,7 +121,7 @@ function DashboardContent() {
           })}
         </nav>
 
-        {/* Trạng thái bãi live & mở web giả lập */}
+        {/* Trạng thái trạm giả lập & mở tab riêng */}
         <div className="p-4 border-t border-slate-800 space-y-3 text-xs text-slate-400">
           <button
             type="button"
@@ -128,21 +130,21 @@ function DashboardContent() {
           >
             <span className="flex items-center space-x-2">
               <Radio className="w-4 h-4" />
-              <span>Mở Web Giả lập Bãi đỗ</span>
+              <span>Mở Giả lập ở tab mới</span>
             </span>
             <ExternalLink className="w-3.5 h-3.5" />
           </button>
 
           <div className="space-y-1">
             <div className="flex items-center justify-between">
-              <span>Trạm Live:</span>
+              <span>Bãi Live:</span>
               <span className="text-emerald-400 font-mono font-bold">lot_live_01</span>
             </div>
             <div className="flex items-center justify-between">
-              <span>Thiết bị:</span>
+              <span>Trạm Giả lập:</span>
               <span className={`flex items-center font-medium ${isGateOnline ? "text-emerald-400" : "text-rose-400"}`}>
                 <span className={`w-2 h-2 rounded-full inline-block mr-1.5 ${isGateOnline ? "bg-emerald-500" : "bg-rose-500"}`}></span>
-                ESP32_PARKING_01
+                {lot?.deviceId || "WEB_SIM_01"}
               </span>
             </div>
           </div>
@@ -156,16 +158,17 @@ function DashboardContent() {
           <div>
             <h2 className="text-lg font-bold text-slate-800">
               {activeTab === "realtime" && "Phân hệ 1: Giám Sát Trực Quan Thời Gian Thực"}
-              {activeTab === "gate-events" && "Phân hệ 2: Sự Kiện Cổng & Đối Soát Biển Số OCR"}
-              {activeTab === "sessions" && "Phân hệ 3: Quản Lý Phiên Đỗ Xe"}
-              {activeTab === "reservations" && "Phân hệ 4: Quản Lý Đặt Chỗ & Đối Trừ Cọc"}
-              {activeTab === "pricing" && "Phân hệ 5: Cấu Hình Bãi Đỗ & Bảng Giá Block"}
-              {activeTab === "devices" && "Phân hệ 6: Điều Khiển & Giám Sát Thiết Bị IoT"}
+              {activeTab === "simulator" && "Phân hệ 2: Web Giả Lập Bãi Đỗ (2D & Cổng Vào/Ra)"}
+              {activeTab === "gate-events" && "Phân hệ 3: Sự Kiện Cổng & Đối Soát Biển Số"}
+              {activeTab === "sessions" && "Phân hệ 4: Quản Lý Phiên Đỗ Xe"}
+              {activeTab === "reservations" && "Phân hệ 5: Quản Lý Đặt Chỗ & Giữ Chỗ"}
+              {activeTab === "pricing" && "Phân hệ 6: Cấu Hình Bãi Đỗ & Bảng Giá Block"}
+              {activeTab === "devices" && "Phân hệ 7: Điều Khiển Cổng & Trạm Giả Lập"}
             </h2>
           </div>
 
           <div className="flex items-center space-x-4">
-            {/* Trạng thái phần cứng */}
+            {/* Trạng thái trạm giả lập */}
             <div
               className={`flex items-center space-x-1.5 text-xs font-bold px-3 py-1.5 rounded-full border ${
                 isGateOnline
@@ -174,7 +177,7 @@ function DashboardContent() {
               }`}
             >
               {isGateOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5" />}
-              <span>{isGateOnline ? "ESP32 Sẵn Sàng" : "ESP32 Mất Kết Nối"}</span>
+              <span>{isGateOnline ? "Trạm Giả lập Sẵn Sàng" : "Trạm Giả lập Chưa Mở"}</span>
             </div>
 
             {/* Tài khoản Admin & Đăng xuất */}
@@ -235,6 +238,8 @@ function DashboardContent() {
             />
           )}
 
+          {activeTab === "simulator" && <SimulatorPage embedded />}
+
           {activeTab === "gate-events" && (
             <GateEventsTab
               events={events}
@@ -283,6 +288,7 @@ function DashboardContent() {
               isLoading={loadingCommands}
               onSuccess={showSuccess}
               onError={showError}
+              onOpenSimulator={() => setActiveTab("simulator")}
             />
           )}
         </div>

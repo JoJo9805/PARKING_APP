@@ -18,6 +18,17 @@ function useApiPoll<T>(label: string, fetchData: () => Promise<T>) {
   const [data, setData] = useState<T>();
   const [loading, setLoading] = useState(true);
 
+  const refetch = useCallback(async () => {
+    try {
+      const next = await fetchData();
+      setData(next);
+    } catch (error) {
+      console.error(`Unable to load ${label} from parking API:`, error);
+    } finally {
+      setLoading(false);
+    }
+  }, [fetchData, label]);
+
   useEffect(() => {
     let active = true;
     let timer: ReturnType<typeof setTimeout>;
@@ -41,7 +52,7 @@ function useApiPoll<T>(label: string, fetchData: () => Promise<T>) {
     };
   }, [fetchData, label]);
 
-  return { data, loading };
+  return { data, loading, refetch };
 }
 
 function items<T>(response: { items?: T[] }): T[] {
@@ -53,7 +64,7 @@ export function useLot(lotId = "lot_live_01") {
     async () => parkingApi<Lot>(`/api/v1/lots/${encodeURIComponent(lotId)}`),
     [lotId]
   );
-  const { data: lot = null, loading } = useApiPoll<Lot | null>("lot", fetchLot);
+  const { data: lot = null, loading, refetch } = useApiPoll<Lot | null>("lot", fetchLot);
 
   const updateConfig = async (newConfig: Partial<Lot>) => {
     await parkingApi(
@@ -62,7 +73,7 @@ export function useLot(lotId = "lot_live_01") {
     );
   };
 
-  return { lot, loading, updateConfig };
+  return { lot, loading, updateConfig, refetch };
 }
 
 export function useSlots(lotId = "lot_live_01") {
@@ -72,8 +83,8 @@ export function useSlots(lotId = "lot_live_01") {
     )),
     [lotId]
   );
-  const { data: slots = [], loading } = useApiPoll("slots", fetchSlots);
-  return { slots, loading };
+  const { data: slots = [], loading, refetch } = useApiPoll("slots", fetchSlots);
+  return { slots, loading, refetch };
 }
 
 export function useGateEvents(lotId = "lot_live_01", max = 50) {
@@ -83,40 +94,40 @@ export function useGateEvents(lotId = "lot_live_01", max = 50) {
       `/api/v1/admin/gate-events?${query}`
     ));
   }, [lotId, max]);
-  const { data: events = [], loading } = useApiPoll("gate events", fetchEvents);
-  return { events, loading };
+  const { data: events = [], loading, refetch } = useApiPoll("gate events", fetchEvents);
+  return { events, loading, refetch };
 }
 
 export function useSessions(max = 50) {
   const fetchSessions = useCallback(async () =>
     items(await parkingApi<{ items: Session[] }>("/api/v1/admin/sessions"))
       .slice(0, max), [max]);
-  const { data: sessions = [], loading } = useApiPoll("sessions", fetchSessions);
-  return { sessions, loading };
+  const { data: sessions = [], loading, refetch } = useApiPoll("sessions", fetchSessions);
+  return { sessions, loading, refetch };
 }
 
 export function useReservations(max = 50) {
   const fetchReservations = useCallback(async () =>
     items(await parkingApi<{ items: Reservation[] }>("/api/v1/admin/reservations"))
       .slice(0, max), [max]);
-  const { data: reservations = [], loading } =
+  const { data: reservations = [], loading, refetch } =
     useApiPoll("reservations", fetchReservations);
-  return { reservations, loading };
+  return { reservations, loading, refetch };
 }
 
 export function useUsers(max = 50) {
   const fetchUsers = useCallback(async () =>
     items(await parkingApi<{ items: UserAccount[] }>("/api/v1/admin/users"))
       .slice(0, max), [max]);
-  const { data: users = [], loading } = useApiPoll("users", fetchUsers);
-  return { users, loading };
+  const { data: users = [], loading, refetch } = useApiPoll("users", fetchUsers);
+  return { users, loading, refetch };
 }
 
 export function useDevices() {
   const fetchDevices = useCallback(async () =>
     items(await parkingApi<{ items: Device[] }>("/api/v1/admin/devices")), []);
-  const { data: devices = [], loading } = useApiPoll("devices", fetchDevices);
-  return { devices, loading };
+  const { data: devices = [], loading, refetch } = useApiPoll("devices", fetchDevices);
+  return { devices, loading, refetch };
 }
 
 export function useDeviceCommands(max = 20) {
@@ -126,9 +137,9 @@ export function useDeviceCommands(max = 20) {
       `/api/v1/admin/device-commands?${query}`
     ));
   }, [max]);
-  const { data: commands = [], loading } =
+  const { data: commands = [], loading, refetch } =
     useApiPoll("device commands", fetchCommands);
-  return { commands, loading };
+  return { commands, loading, refetch };
 }
 
 export function useTransactions(max = 100) {

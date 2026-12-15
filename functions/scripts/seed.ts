@@ -27,17 +27,17 @@ const db = getFirestore();
 async function seedData() {
   console.log("🚀 Bắt đầu nạp dữ liệu Seed Data cho hệ thống Bãi đỗ xe...");
 
-  // 1. Tạo Bãi Live (lot_live_01) kết nối phần cứng Repo 1
+  // 1. Tạo Bãi Live (lot_live_01) kết nối Web Giả lập Bãi đỗ
   const liveLotRef = db.collection("lots").doc("lot_live_01");
   await liveLotRef.set({
-    name: "Bãi đỗ Live Thông Minh A-B (Trạm ESP32)",
+    name: "Bãi đỗ Thông Minh A-B (Web Giả lập)",
     address: "Số 1 Đại Cồ Việt, Hai Bà Trưng, Hà Nội",
     location: new GeoPoint(21.005, 105.843),
     photos: [
       "https://images.unsplash.com/photo-1506521781263-d8422e82f27a?auto=format&fit=crop&w=800&q=80",
     ],
     isLive: true,
-    deviceId: "ESP32_PARKING_01",
+    deviceId: "WEB_SIM_01",
     deviceOnline: true,
     totalSlots: 4,
     availableSlots: 4,

@@ -22,7 +22,7 @@ export const adminApi = {
     return adminRequest<{ commandId: string }>(
       "/api/v1/admin/device-commands",
       apiJson("POST", {
-        deviceId: deviceId || "ESP32_PARKING_01",
+        deviceId: deviceId || "WEB_SIM_01",
         action,
         payload: {
           direction,
@@ -58,28 +58,6 @@ export const adminApi = {
       `/api/v1/admin/gate-events/${encodeURIComponent(gateEventId)}/dismiss`,
       apiJson("POST", { reason })
     );
-  },
-
-  async recaptureGate(gateEventId: string, direction: "in" | "out"): Promise<{
-    imageUrl?: string | null;
-    cropImageUrl?: string | null;
-    plateRaw: string;
-    plateNormalized: string;
-    plateDisplay: string;
-    confidence: number;
-    isValid: boolean;
-    latencyMs: number;
-  }> {
-    const response = await fetch("http://127.0.0.1:8000/debug/recapture-gate", {
-      method: "POST",
-      headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ gateEventId, direction: direction.toUpperCase() }),
-    });
-    const body = await response.json();
-    if (!response.ok) {
-      throw new Error(body.detail || "Không thể chụp lại ảnh từ Camera IP.");
-    }
-    return body;
   },
 
   closeSession(params: {

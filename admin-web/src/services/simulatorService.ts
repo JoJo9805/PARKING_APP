@@ -1,11 +1,9 @@
-import { getDownloadURL, ref, uploadBytes } from "firebase/storage";
 import { apiJson, parkingApi } from "../api/parkingApi";
-import { storage } from "../firebase";
 import { toMillis } from "../utils/time";
 import { Reservation, Session, Slot } from "../types";
 
 export const SIM_LOT_ID = "lot_live_01";
-export const SIM_DEVICE_ID = "ESP32_PARKING_01";
+export const SIM_DEVICE_ID = "WEB_SIM_01";
 
 export interface VirtualDevicePatch {
   online?: boolean;
@@ -55,17 +53,6 @@ export async function toggleSlotSensor(slot: Slot, occupied: boolean): Promise<v
     `/api/v1/admin/lots/${encodeURIComponent(SIM_LOT_ID)}/slots/${encodeURIComponent(slot.id)}/sensor`,
     apiJson("POST", { occupied })
   );
-}
-
-export async function uploadSimPlateImage(
-  file: File,
-  direction: "in" | "out"
-): Promise<string> {
-  const safeName = file.name.replace(/[^a-zA-Z0-9._-]/g, "_");
-  const storagePath = `captures/sim_${direction}_${Date.now()}_${safeName}`;
-  const storageRef = ref(storage, storagePath);
-  await uploadBytes(storageRef, file);
-  return getDownloadURL(storageRef);
 }
 
 export async function simulateGateIn(params: {
@@ -248,7 +235,7 @@ export async function backoutExitGate(activeSessions: Session[]): Promise<number
 
 export async function ackDeviceCommand(
   commandId: string,
-  status: "sent" | "executed" | "failed" = "sent"
+  status: "sent" | "executed" | "failed" = "executed"
 ): Promise<void> {
   await parkingApi(
     `/api/v1/admin/device-commands/${encodeURIComponent(commandId)}`,

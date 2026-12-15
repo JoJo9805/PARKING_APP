@@ -12,7 +12,6 @@ import {
   registerCommonHooks,
   registerHealthRoutes,
   requireAdmin,
-  requireInternal,
   requireUser,
   startOutboxPublisher,
   withTransaction,
@@ -170,7 +169,10 @@ app.get("/api/v1/lots", async () => {
             deposit_amount AS "depositAmount", free_cancel_minutes AS "freeCancelMinutes",
             hold_duration_minutes AS "holdDurationMinutes", max_extend_count AS "maxExtendCount",
             vehicle_types AS "vehicleTypes", has_roof AS "hasRoof", has_ev AS "hasEv",
-            open_hours AS "openHours", rating, rating_count AS "ratingCount"
+            open_hours AS "openHours", rating, rating_count AS "ratingCount",
+            barrier_open AS "barrierOpen", barrier_in_open AS "barrierInOpen",
+            barrier_out_open AS "barrierOutOpen", gate_in_state AS "gateInState",
+            gate_out_state AS "gateOutState"
      FROM lots ORDER BY name`
   );
   return { items: result.rows };
@@ -187,7 +189,10 @@ app.get<{ Params: { lotId: string } }>("/api/v1/lots/:lotId", async request => {
             deposit_amount AS "depositAmount", free_cancel_minutes AS "freeCancelMinutes",
             hold_duration_minutes AS "holdDurationMinutes", max_extend_count AS "maxExtendCount",
             vehicle_types AS "vehicleTypes", has_roof AS "hasRoof", has_ev AS "hasEv",
-            open_hours AS "openHours", rating, rating_count AS "ratingCount"
+            open_hours AS "openHours", rating, rating_count AS "ratingCount",
+            barrier_open AS "barrierOpen", barrier_in_open AS "barrierInOpen",
+            barrier_out_open AS "barrierOutOpen", gate_in_state AS "gateInState",
+            gate_out_state AS "gateOutState"
      FROM lots WHERE id = $1`,
     [request.params.lotId]
   );
@@ -662,9 +667,143 @@ app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/extend", async reques
 app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/request-exit", async request => {
   const principal = requireUser(request);
   return withTransaction(async client => {
+    const activeResult = await client.query(
+      `SELECT * FROM sessions WHERE id = $1 AND uid = $2 AND status = 'active' FOR UPDATE`,
+      [request.params.id, principal.uid]
+    );
+    const session = activeResult.rows[0];
+    if (!session) throw new HttpError(409, "SESSION_NOT_ACTIVE", "Phiên đỗ không còn hoạt động.");
+
+    const waitTtlMs = 5 * 60_000;
+    const waitingAtMs = session.waiting_at_exit_gate_at
+      ? new Date(session.waiting_at_exit_gate_at as string).getTime()
+      : 0;
+    const isWaitingAtExitGate =
+      session.waiting_at_exit_gate === true &&
+      (waitingAtMs === 0 || Date.now() - waitingAtMs <= waitTtlMs);
+
+    if (isWaitingAtExitGate) {
+      const lot = await client.query(
+        `SELECT price_per_block, block_minutes, grace_minutes, device_id
+         FROM lots WHERE id = $1`,
+        [session.lot_id]
+      );
+      const pricePerBlock = Number(lot.rows[0]?.price_per_block || 5000);
+      const blockMinutes = Number(lot.rows[0]?.block_minutes || 60);
+      const graceMinutes = Number(lot.rows[0]?.grace_minutes || 15);
+      const exitTimeMs = Date.now();
+      const durationMin = Math.max(0, Math.round(
+        (exitTimeMs - new Date(session.entry_time as string).getTime()) / 60_000
+      ));
+      const depositApplied = Number(session.deposit_applied || 0);
+      const { fee, amountCharged, depositRefund } = calculateParkingFee(
+        durationMin, graceMinutes, blockMinutes, pricePerBlock, depositApplied
+      );
+      const invoiceId = `INV-${String(session.id).slice(-6).toUpperCase()}`;
+      const payment = await client.query(
+        `SELECT brand, last4 FROM payment_methods WHERE uid = $1
+         ORDER BY is_default DESC, created_at LIMIT 1`,
+        [principal.uid]
+      );
+      const methodLabel = payment.rows[0]
+        ? `${payment.rows[0].brand} •••• ${payment.rows[0].last4}`
+        : "Thẻ thanh toán ảo (Demo)";
+
+      await client.query(
+        `UPDATE sessions SET status = 'completed', exit_requested = false,
+           waiting_at_exit_gate = false, waiting_at_exit_gate_at = NULL,
+           waiting_exit_gate_event_id = NULL, waiting_exit_image_url = NULL,
+           exit_time = to_timestamp($2 / 1000.0), duration_min = $3, fee = $4,
+           deposit_refund = $5, amount_charged = $6, transaction_id = $7,
+           exit_image_url = COALESCE(NULLIF($8, ''), exit_image_url)
+         WHERE id = $1 AND status = 'active'`,
+        [
+          session.id, exitTimeMs, durationMin, fee, depositRefund, amountCharged,
+          invoiceId, String(session.waiting_exit_image_url || ""),
+        ]
+      );
+
+      if (amountCharged > 0) {
+        await client.query(
+          `INSERT INTO transactions(uid, type, amount, balance_after, session_id,
+            method_label, invoice_no, description)
+           VALUES($1, 'parking_fee', $2, 0, $3, $4, $5, $6)`,
+          [
+            principal.uid, -amountCharged, session.id, methodLabel, invoiceId,
+            `Thanh toán phí đỗ xe ${durationMin} phút tại ${session.lot_name} (${methodLabel})`,
+          ]
+        );
+      }
+
+      const slotId = session.actual_slot_id || session.assigned_slot_id;
+      if (slotId) {
+        const freed = await client.query(
+          `UPDATE slots SET status = CASE WHEN sensor_occupied THEN 'occupied' ELSE 'available' END,
+             session_id = NULL, updated_at = now()
+           WHERE lot_id = $1 AND id = $2 AND session_id = $3
+           RETURNING status`,
+          [session.lot_id, slotId, session.id]
+        );
+        if (freed.rows[0]?.status === "available") await refreshAvailableSlots(client, session.lot_id);
+      }
+
+      if (session.waiting_exit_gate_event_id) {
+        await client.query(
+          `UPDATE gate_events SET decision = 'accepted', status = 'processed',
+             deny_reason = NULL, session_id = $2, updated_at = now()
+           WHERE id = $1`,
+          [session.waiting_exit_gate_event_id, session.id]
+        );
+      }
+
+      const deviceId = String(lot.rows[0]?.device_id || "WEB_SIM_01");
+      await client.query(
+        `INSERT INTO device_commands(device_id, action, payload, created_by)
+         VALUES($1, 'OPEN_GATE', $2::jsonb, $3)`,
+        [
+          deviceId,
+          JSON.stringify({
+            direction: "out",
+            plate: session.plate_display || session.plate,
+            assignedSlot: "",
+            reason: "app_exit_request_auto_open",
+          }),
+          principal.uid,
+        ]
+      );
+
+      await insertOutbox(client, "VEHICLE_EXITED", {
+        uid: principal.uid,
+        sessionId: session.id,
+        invoiceId,
+        amountPaid: String(amountCharged),
+        depositRefund: String(depositRefund),
+        title: "Xe đã rời bãi",
+        body: `Xe ${session.plate_display} đã ra khỏi ${session.lot_name}. Phí đỗ xe: ${fee.toLocaleString("vi-VN")}đ (${methodLabel}).`,
+      });
+      await insertOutbox(client, "SESSION_COMPLETED", {
+        uid: principal.uid,
+        sessionId: session.id,
+        lotId: session.lot_id,
+        plate: session.plate,
+      });
+
+      return {
+        requested: true,
+        autoOpenedGate: true,
+        id: session.id,
+        sessionId: session.id,
+        fee,
+        amountCharged,
+        depositRefund,
+        invoiceId,
+      };
+    }
+
     const result = await client.query(
       `UPDATE sessions SET exit_requested = true, exit_requested_at = now(),
-         exit_request_expires_at = now() + interval '5 minutes'
+         exit_request_expires_at = now() + interval '5 minutes',
+         waiting_at_exit_gate = false
        WHERE id = $1 AND uid = $2 AND status = 'active'
        RETURNING id,
          (extract(epoch from exit_requested_at) * 1000)::bigint AS "requestedAt",
@@ -672,7 +811,7 @@ app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/request-exit", async 
       [request.params.id, principal.uid]
     );
     if (!result.rowCount) throw new HttpError(409, "SESSION_NOT_ACTIVE", "Phiên đỗ không còn hoạt động.");
-    return { requested: true, ...result.rows[0] };
+    return { requested: true, autoOpenedGate: false, ...result.rows[0] };
   });
 });
 
@@ -1071,21 +1210,7 @@ app.post<{ Params: { lotId: string; slotId: string } }>(
 
 app.post("/api/v1/admin/gate-events", async request => {
   requireAdmin(request);
-  const internalToken = process.env.INTERNAL_TOKEN;
-  if (!internalToken) throw new Error("INTERNAL_TOKEN must be configured.");
-  const response = await fetch(`http://127.0.0.1:${port}/api/v1/internal/gate-events`, {
-    method: "POST",
-    headers: {
-      "Content-Type": "application/json",
-      "x-internal-token": internalToken,
-    },
-    body: JSON.stringify(request.body),
-  });
-  const result = await response.json() as Record<string, unknown>;
-  if (response.status >= 400) {
-    throw new HttpError(response.status, String(result.code || "GATE_EVENT_FAILED"), String(result.message || "Không thể xử lý gate event."));
-  }
-  return result;
+  return processGateEvent(request.body);
 });
 
 app.post("/api/v1/admin/reservations", async request => {
@@ -1535,13 +1660,8 @@ app.post<{ Params: { id: string } }>(
           imageUrl,
           source: "admin_correction",
         };
-        const response = await fetch(`http://127.0.0.1:${port}/api/v1/internal/gate-events`, {
-          method: "POST",
-          headers: { "Content-Type": "application/json", "x-internal-token": process.env.INTERNAL_TOKEN || "" },
-          body: JSON.stringify(payload),
-        });
-        outcome = await response.json() as Record<string, unknown>;
-        if (!response.ok || outcome.decision !== "accepted") {
+        outcome = await processGateEvent(payload) as Record<string, unknown>;
+        if (outcome.decision !== "accepted") {
           throw new HttpError(409, "GATE_CORRECTION_FAILED", "Không thể mở phiên đỗ từ sự kiện đã chỉnh sửa.");
         }
       }
@@ -1565,13 +1685,8 @@ app.post<{ Params: { id: string } }>(
         imageUrl,
         source: "admin_correction",
       };
-      const response = await fetch(`http://127.0.0.1:${port}/api/v1/internal/gate-events`, {
-        method: "POST",
-        headers: { "Content-Type": "application/json", "x-internal-token": process.env.INTERNAL_TOKEN || "" },
-        body: JSON.stringify(payload),
-      });
-      outcome = await response.json() as Record<string, unknown>;
-      if (!response.ok || outcome.decision !== "accepted") {
+      outcome = await processGateEvent(payload) as Record<string, unknown>;
+      if (outcome.decision !== "accepted") {
         throw new HttpError(409, "GATE_CORRECTION_FAILED", "Không thể kết thúc phiên đỗ từ sự kiện đã chỉnh sửa.");
       }
       outcome.plateDisplay = targetSession.plateDisplay || targetSession.plate;
@@ -1592,12 +1707,15 @@ app.post<{ Params: { id: string } }>(
     );
     let gateOpened = false;
     if (body.openGate) {
-      if (!event.device_id) throw new HttpError(409, "DEVICE_NOT_FOUND", "Sự kiện chưa liên kết thiết bị cổng.");
+      const targetDeviceId = event.device_id || (await pool.query(
+        "SELECT device_id FROM lots WHERE id = $1",
+        [event.lot_id]
+      )).rows[0]?.device_id || "WEB_SIM_01";
       await pool.query(
         `INSERT INTO device_commands(device_id, action, payload, created_by)
          VALUES($1, 'OPEN_GATE', $2::jsonb, $3)`,
         [
-          event.device_id,
+          targetDeviceId,
           JSON.stringify({ direction: event.direction, plate, reason: "admin_manual_correction" }),
           principal.uid,
         ]
@@ -1643,76 +1761,6 @@ app.patch<{ Params: { id: string } }>("/api/v1/admin/device-commands/:id", async
   return { updated: true };
 });
 
-app.get<{ Params: { deviceId: string } }>(
-  "/api/v1/internal/devices/:deviceId/commands",
-  async request => {
-    requireInternal(request);
-    const query = parseBody(z.object({
-      limit: z.coerce.number().int().min(1).max(50).default(20),
-    }), request.query);
-    return withTransaction(async client => {
-      const commands = await client.query(
-        `SELECT id FROM device_commands
-         WHERE device_id = $1 AND (
-           status = 'pending' OR
-           (status = 'sent' AND (
-             claimed_at IS NULL OR claimed_at < now() - interval '2 minutes'
-           ))
-         )
-         ORDER BY created_at
-         FOR UPDATE SKIP LOCKED LIMIT $2`,
-        [request.params.deviceId, query.limit]
-      );
-      if (!commands.rowCount) return { items: [] };
-      const claimed = await client.query(
-        `UPDATE device_commands SET status = 'sent', claimed_at = now()
-         WHERE id = ANY($1::uuid[])
-         RETURNING id, device_id AS "deviceId", action, payload,
-           (extract(epoch from created_at) * 1000)::bigint AS "createdAt"`,
-        [commands.rows.map(row => row.id)]
-      );
-      return { items: claimed.rows };
-    });
-  }
-);
-
-app.post<{ Params: { deviceId: string; id: string } }>(
-  "/api/v1/internal/devices/:deviceId/commands/:id/result",
-  async request => {
-    requireInternal(request);
-    const params = parseBody(z.object({
-      deviceId: z.string().min(1).max(128),
-      id: z.string().uuid(),
-    }), request.params);
-    const body = parseBody(z.object({
-      status: z.enum(["executed", "failed"]),
-      result: z.record(z.string(), z.unknown()).default({}),
-    }).strict(), request.body);
-    return withTransaction(async client => {
-      const updated = await client.query(
-        `UPDATE device_commands SET status = $3, result = $4::jsonb,
-           completed_at = now(), claimed_at = NULL
-         WHERE id = $1 AND device_id = $2 AND status = 'sent'
-         RETURNING id`,
-        [params.id, params.deviceId, body.status, JSON.stringify(body.result)]
-      );
-      if (updated.rowCount) return { accepted: true, duplicate: false };
-
-      const existing = await client.query(
-        `SELECT status FROM device_commands WHERE id = $1 AND device_id = $2`,
-        [params.id, params.deviceId]
-      );
-      if (existing.rows[0]?.status === body.status) {
-        return { accepted: true, duplicate: true };
-      }
-      if (!existing.rowCount) {
-        throw new HttpError(404, "COMMAND_NOT_FOUND", "Không tìm thấy lệnh cho thiết bị.");
-      }
-      throw new HttpError(409, "COMMAND_NOT_CLAIMED", "Lệnh chưa được nhận hoặc đã ở trạng thái khác.");
-    });
-  }
-);
-
 app.patch<{ Params: { id: string } }>("/api/v1/admin/sessions/:id/exit-gate", async request => {
   requireAdmin(request);
   const result = await pool.query(
@@ -1725,8 +1773,7 @@ app.patch<{ Params: { id: string } }>("/api/v1/admin/sessions/:id/exit-gate", as
   return { updated: true };
 });
 
-app.post("/api/v1/internal/gate-events", async request => {
-  requireInternal(request);
+async function processGateEvent(rawBody: unknown) {
   const body = parseBody(z.object({
     id: z.string().min(1).max(128),
     lotId: z.string().min(1).max(128),
@@ -1744,7 +1791,7 @@ app.post("/api/v1/internal/gate-events", async request => {
     latencyMs: z.number().int().min(0).optional(),
     flags: z.array(z.string()).optional().default([]),
     source: z.string().max(100).optional(),
-  }).strict(), request.body);
+  }).strict(), rawBody);
   const plate = body.plateNormalized.toUpperCase().replace(/[^A-Z0-9]/g, "");
   const outcome = await withTransaction(async client => {
     const inserted = await client.query(
@@ -2156,7 +2203,7 @@ app.post("/api/v1/internal/gate-events", async request => {
     };
   });
   return { accepted: true, eventId: body.id, ...outcome };
-});
+}
 
 let maintenanceRunning = false;
 let lastReconciliationAt = 0;

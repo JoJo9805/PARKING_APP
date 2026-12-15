@@ -1,6 +1,6 @@
-import React, { useEffect, useRef, useState } from "react";
+import React, { useEffect, useState } from "react";
 import { GateEvent, Session } from "../types";
-import { AlertTriangle, Camera, Car, CheckCircle2, DoorOpen, RefreshCw, Search, X } from "lucide-react";
+import { AlertTriangle, Camera, Car, DoorOpen, Search, X } from "lucide-react";
 import { adminApi } from "../api/adminApi";
 import { toDate } from "../utils/time";
 
@@ -30,18 +30,9 @@ export function ManualGateModal({
   const [sessionSearch, setSessionSearch] = useState("");
   const [previewImageUrl, setPreviewImageUrl] = useState("");
   const [previewCropUrl, setPreviewCropUrl] = useState("");
-  const [recaptureMsg, setRecaptureMsg] = useState<{
-    ok: boolean;
-    text: string;
-  } | null>(null);
-  const [isRecapturing, setIsRecapturing] = useState(false);
   const [isSubmitting, setIsSubmitting] = useState(false);
   const [isDismissing, setIsDismissing] = useState(false);
   const [actionError, setActionError] = useState<string | null>(null);
-
-  const activeSessionsRef = useRef(activeSessions);
-  activeSessionsRef.current = activeSessions;
-  const autoRecapturedIdsRef = useRef<Set<string>>(new Set());
 
   const dir: "in" | "out" =
     (event?.direction || "in").toLowerCase() === "out" ? "out" : "in";
@@ -65,92 +56,15 @@ export function ManualGateModal({
     setSessionSearch("");
     setPreviewImageUrl(event.imageUrl || "");
     setPreviewCropUrl(event.cropImageUrl || "");
-    setRecaptureMsg(null);
     setActionError(null);
   }, [event?.id]);
 
-  // Đồng bộ URL ảnh nếu background recapture từ Edge vừa cập nhật lên gateEvent
+  // Đồng bộ URL ảnh nếu sự kiện cổng vừa cập nhật thêm ảnh
   useEffect(() => {
     if (!event) return;
     if (event.imageUrl && !previewImageUrl) setPreviewImageUrl(event.imageUrl);
     if (event.cropImageUrl && !previewCropUrl) setPreviewCropUrl(event.cropImageUrl);
   }, [event?.imageUrl, event?.cropImageUrl]);
-
-  const runRecapture = async (
-    targetEventId: string,
-    targetDir: "in" | "out",
-    targetIsPending: boolean,
-    isAuto: boolean,
-    isCancelled?: () => boolean
-  ) => {
-    setIsRecapturing(true);
-    setRecaptureMsg(null);
-    try {
-      const res = await adminApi.recaptureGate(targetEventId, targetDir);
-      if (isCancelled?.()) return;
-
-      if (res.imageUrl) setPreviewImageUrl(res.imageUrl);
-      if (res.cropImageUrl) setPreviewCropUrl(res.cropImageUrl);
-
-      if (res.isValid && res.plateDisplay) {
-        if (targetDir === "out") {
-          const normRes = normalizePlate(res.plateNormalized || res.plateDisplay);
-          const matched = activeSessionsRef.current.find(
-            (s) => normalizePlate(s.plate) === normRes
-          );
-          if (matched) {
-            setSelectedSessionId(matched.id);
-            setPlateInput(matched.plateDisplay || res.plateDisplay);
-            setRecaptureMsg({
-              ok: true,
-              text: `${isAuto ? "Tự động chụp lại" : "Chụp lại"} khớp xe đang trong bãi: ${matched.plateDisplay || res.plateDisplay} (${Math.round((res.confidence || 0) * 100)}%)${matched.exitRequested ? " • Đã gửi yêu cầu ra" : ""}. Bấm Xác nhận để tính phí & mở Cổng RA.`,
-            });
-          } else {
-            setSelectedSessionId("");
-            setPlateInput(res.plateDisplay);
-            setRecaptureMsg({
-              ok: false,
-              text: `${isAuto ? "Đã tự động chụp lại" : "Đã chụp lại"} đọc được ${res.plateDisplay}, nhưng biển này vẫn KHÔNG CÓ trong bãi — vui lòng chọn xe đang đỗ bên dưới hoặc nhập biển số thủ công.`,
-            });
-          }
-        } else {
-          setPlateInput(res.plateDisplay);
-          setRecaptureMsg({
-            ok: true,
-            text: `Chụp lại đọc được biển số: ${res.plateDisplay} (${Math.round((res.confidence || 0) * 100)}%). Bấm Xác nhận để ${targetIsPending ? "mở cổng" : "lưu"}.`,
-          });
-        }
-      } else {
-        setRecaptureMsg({
-          ok: false,
-          text: `${isAuto ? "Đã tự động chụp lại" : "Đã chụp lại"} ảnh mới nhưng AI vẫn chưa đọc rõ biển số — vui lòng xem ảnh và ${targetDir === "out" ? "chọn xe trong bãi hoặc nhập thủ công" : "nhập thủ công"}.`,
-        });
-      }
-    } catch (err: any) {
-      if (isCancelled?.()) return;
-      setRecaptureMsg({
-        ok: false,
-        text: err.message || "Lỗi khi gửi lệnh chụp lại tới Edge Server — vui lòng chọn xe hoặc nhập biển số thủ công.",
-      });
-    } finally {
-      if (!isCancelled?.()) {
-        setIsRecapturing(false);
-      }
-    }
-  };
-
-  // Tự động chụp lại khi xuất hiện sự kiện xe ra có biển số không nằm trong bãi đỗ
-  useEffect(() => {
-    if (!event || !isPendingManual || !isNotInLot) return;
-    if (autoRecapturedIdsRef.current.has(event.id)) return;
-    autoRecapturedIdsRef.current.add(event.id);
-
-    let cancelled = false;
-    runRecapture(event.id, "out", isPendingManual, true, () => cancelled);
-    return () => {
-      cancelled = true;
-    };
-  }, [event?.id, isPendingManual, isNotInLot]);
 
   if (!event) return null;
 
@@ -173,10 +87,6 @@ export function ManualGateModal({
     dir === "out" && normalizedInput
       ? activeSessions.find((s) => normalizePlate(s.plate) === normalizedInput)
       : undefined;
-
-  const handleRecapture = () => {
-    runRecapture(event.id, dir, isPendingManual, false);
-  };
 
   const handleSelectSession = (s: Session) => {
     setSelectedSessionId(s.id);
@@ -335,80 +245,53 @@ export function ManualGateModal({
                   không khớp với xe nào đang đỗ trong bãi.
                 </p>
                 <p className="text-rose-700 mt-1">
-                  Hệ thống tự động chụp lại ảnh từ camera — nếu vẫn chưa khớp, vui lòng chọn đúng xe trong danh sách bên dưới hoặc nhập biển thủ công để đóng phiên &amp; mở Cổng RA.
+                  Vui lòng chọn đúng xe trong danh sách bên dưới hoặc nhập biển số thủ công để đóng phiên &amp; mở Cổng RA.
                 </p>
               </div>
             </div>
           )}
 
-          {/* Khu vực ảnh chụp + Nút Chụp Lại */}
-          <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center space-x-1.5">
-                <Camera className="w-4 h-4 text-slate-500" />
-                <span>Ảnh Camera Cổng</span>
-              </span>
-              <button
-                type="button"
-                disabled={isRecapturing}
-                onClick={handleRecapture}
-                className="flex items-center space-x-1.5 px-3 py-1.5 bg-slate-800 hover:bg-slate-900 disabled:opacity-50 text-white text-xs font-bold rounded-lg transition shadow-sm"
-              >
-                <RefreshCw className={`w-3.5 h-3.5 ${isRecapturing ? "animate-spin" : ""}`} />
-                <span>{isRecapturing ? "Đang chụp lại..." : "Chụp lại & Quét lại OCR"}</span>
-              </button>
-            </div>
-
-            {isRecapturing && (
-              <div className="p-2.5 rounded-lg text-xs font-semibold flex items-center space-x-2 border bg-blue-50 text-blue-800 border-blue-200">
-                <RefreshCw className="w-3.5 h-3.5 animate-spin flex-shrink-0" />
-                <span>Đang tự động chụp lại &amp; quét OCR từ Camera IP...</span>
-              </div>
-            )}
-
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
-              <div className="sm:col-span-2 bg-slate-900 rounded-lg overflow-hidden aspect-video flex items-center justify-center border border-slate-300">
-                {previewImageUrl ? (
-                  <img
-                    src={previewImageUrl}
-                    alt="Ảnh xe tại cổng"
-                    className="w-full h-full object-contain"
-                  />
-                ) : (
-                  <span className="text-xs text-slate-400 px-3 text-center">
-                    Chưa có ảnh chụp (bấm "Chụp lại & Quét lại OCR" để lấy ảnh mới từ Camera IP)
-                  </span>
-                )}
+          {/* Khu vực ảnh chụp (nếu có) */}
+          {(previewImageUrl || previewCropUrl) && (
+            <div className="bg-slate-50 border border-slate-200 rounded-xl p-4 space-y-3">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold uppercase tracking-wider text-slate-600 flex items-center space-x-1.5">
+                  <Camera className="w-4 h-4 text-slate-500" />
+                  <span>Ảnh Sự Kiện Cổng</span>
+                </span>
               </div>
 
-              <div className="bg-slate-900 rounded-lg overflow-hidden aspect-video sm:aspect-square flex flex-col items-center justify-center border border-slate-300 p-1">
-                {previewCropUrl ? (
-                  <img
-                    src={previewCropUrl}
-                    alt="Crop biển số"
-                    className="w-full h-full object-contain"
-                  />
-                ) : (
-                  <span className="text-[11px] text-slate-400 text-center px-2">
-                    Chưa cắt được vùng biển số
-                  </span>
-                )}
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 items-center">
+                <div className="sm:col-span-2 bg-slate-900 rounded-lg overflow-hidden aspect-video flex items-center justify-center border border-slate-300">
+                  {previewImageUrl ? (
+                    <img
+                      src={previewImageUrl}
+                      alt="Ảnh xe tại cổng"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-xs text-slate-400 px-3 text-center">
+                      Không có ảnh toàn cảnh
+                    </span>
+                  )}
+                </div>
+
+                <div className="bg-slate-900 rounded-lg overflow-hidden aspect-video sm:aspect-square flex flex-col items-center justify-center border border-slate-300 p-1">
+                  {previewCropUrl ? (
+                    <img
+                      src={previewCropUrl}
+                      alt="Crop biển số"
+                      className="w-full h-full object-contain"
+                    />
+                  ) : (
+                    <span className="text-[11px] text-slate-400 text-center px-2">
+                      Không có ảnh cắt biển số
+                    </span>
+                  )}
+                </div>
               </div>
             </div>
-
-            {recaptureMsg && (
-              <div
-                className={`p-2.5 rounded-lg text-xs font-semibold flex items-center space-x-2 border ${
-                  recaptureMsg.ok
-                    ? "bg-emerald-50 text-emerald-800 border-emerald-200"
-                    : "bg-amber-50 text-amber-800 border-amber-200"
-                }`}
-              >
-                <CheckCircle2 className="w-4 h-4 flex-shrink-0" />
-                <span>{recaptureMsg.text}</span>
-              </div>
-            )}
-          </div>
+          )}
 
           {/* CỔNG RA: Danh sách xe đang đỗ trong bãi để chọn */}
           {dir === "out" && (

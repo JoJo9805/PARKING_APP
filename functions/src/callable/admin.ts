@@ -250,7 +250,7 @@ export const adminDismissGateEvent = onCall({ region: REGION }, async (request) 
 
 /**
  * Callable adminOpenGate: Quản trị viên mở barie khẩn cấp từ Web Admin.
- * Gửi lệnh deviceCommands (action: OPEN_GATE) tới Edge Server / ESP32.
+ * Gửi lệnh deviceCommands (action: OPEN_GATE) tới Web Giả lập Bãi đỗ.
  */
 export const adminOpenGate = onCall({ region: REGION }, async (request) => {
   assertAdmin(request);
@@ -486,7 +486,7 @@ export const adminCreateReservation = onCall({ region: REGION }, async (request)
     if (!lotDoc.exists) {
       throw new HttpsError("not-found", `Không tìm thấy bãi đỗ ${targetLotId}.`);
     }
-    const lotName = lotDoc.data()?.name || "Bãi Live ESP32";
+    const lotName = lotDoc.data()?.name || "Bãi Đỗ Mô Phỏng";
     const guardIds = reservationGuardIds(linkedUid || "", normalized);
     const plateGuardRef = db.collection("reservationGuards").doc(guardIds.plate);
     const plateGuard = await transaction.get(plateGuardRef);

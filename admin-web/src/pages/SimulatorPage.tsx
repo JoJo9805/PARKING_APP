@@ -8,7 +8,7 @@ import {
   Cpu,
   DoorClosed,
   DoorOpen,
-  ImagePlus,
+  ExternalLink,
   LogIn,
   LogOut as LogOutIcon,
   Monitor,
@@ -16,7 +16,6 @@ import {
   RotateCcw,
   Terminal,
   Undo2,
-  X,
 } from "lucide-react";
 import {
   useDeviceCommands,
@@ -39,10 +38,13 @@ import {
   simulateGateOut,
   syncVirtualDeviceState,
   toggleSlotSensor,
-  uploadSimPlateImage,
 } from "../services/simulatorService";
 
-interface HardwareLog {
+interface Props {
+  embedded?: boolean;
+}
+
+interface SimulatorLog {
   id: string;
   time: string;
   level: "info" | "success" | "warn" | "error";
@@ -63,13 +65,13 @@ function formatPad16(text: string): string {
   return (text || "").slice(0, 16).padEnd(16, " ");
 }
 
-export function SimulatorPage() {
-  const { lot } = useLot(SIM_LOT_ID);
-  const { slots } = useSlots(SIM_LOT_ID);
-  const { sessions } = useSessions(50);
-  const { reservations } = useReservations(50);
-  const { events } = useGateEvents(SIM_LOT_ID, 15);
-  const { commands } = useDeviceCommands(100);
+export function SimulatorPage({ embedded = false }: Props) {
+  const { lot, refetch: refetchLot } = useLot(SIM_LOT_ID);
+  const { slots, refetch: refetchSlots } = useSlots(SIM_LOT_ID);
+  const { sessions, refetch: refetchSessions } = useSessions(50);
+  const { reservations, refetch: refetchReservations } = useReservations(50);
+  const { events, refetch: refetchEvents } = useGateEvents(SIM_LOT_ID, 15);
+  const { commands, refetch: refetchCommands } = useDeviceCommands(100);
 
   const [barrierInOpen, setBarrierInOpen] = useState(false);
   const [barrierOutOpen, setBarrierOutOpen] = useState(false);
@@ -82,12 +84,25 @@ export function SimulatorPage() {
 
   const [inPlate, setInPlate] = useState("51F-123.45");
   const [outPlate, setOutPlate] = useState("");
-  const [inImageFile, setInImageFile] = useState<File | null>(null);
-  const [outImageFile, setOutImageFile] = useState<File | null>(null);
+  const [inImageUrl, setInImageUrl] = useState("");
+  const [outImageUrl, setOutImageUrl] = useState("");
   const [isBusyIn, setIsBusyIn] = useState(false);
   const [isBusyOut, setIsBusyOut] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
-  const [logs, setLogs] = useState<HardwareLog[]>([]);
+  const [logs, setLogs] = useState<SimulatorLog[]>([]);
+
+  const refreshAll = useCallback(
+    () =>
+      Promise.allSettled([
+        refetchLot(),
+        refetchSlots(),
+        refetchSessions(),
+        refetchReservations(),
+        refetchEvents(),
+        refetchCommands(),
+      ]),
+    [refetchLot, refetchSlots, refetchSessions, refetchReservations, refetchEvents, refetchCommands]
+  );
 
   const processedCmdIdsRef = useRef<Set<string>>(new Set());
   const barrierTimersRef = useRef<{ in?: ReturnType<typeof setTimeout>; out?: ReturnType<typeof setTimeout> }>({});
@@ -114,9 +129,9 @@ export function SimulatorPage() {
   );
 
   const appendLog = useCallback(
-    (level: HardwareLog["level"], message: string) => {
+    (level: SimulatorLog["level"], message: string) => {
       const time = new Date().toLocaleTimeString("vi-VN", { hour12: false });
-      const entry: HardwareLog = {
+      const entry: SimulatorLog = {
         id: `${Date.now()}_${Math.random().toString(36).slice(2, 7)}`,
         time,
         level,
@@ -193,7 +208,7 @@ export function SimulatorPage() {
     [clearGateTimer, closeBarrier]
   );
 
-  // Heartbeat giữ thiết bị ESP32_PARKING_01 luôn Online
+  // Heartbeat giữ trạm giả lập WEB_SIM_01 luôn Online
   useEffect(() => {
     syncVirtualDeviceState({
       online: true,
@@ -247,7 +262,10 @@ export function SimulatorPage() {
             dir,
             "IDLE",
             `Nhận lệnh CLOSE_GATE (${dir.toUpperCase()}) từ API (#${command.id.slice(-5)}).`
-          ).catch(error => console.error("Unable to close simulator barrier:", error));
+          )
+            .then(() => ackDeviceCommand(command.id, "executed"))
+            .then(() => refreshAll())
+            .catch(error => console.error("Unable to close simulator barrier:", error));
         } else {
           const line1 = dir === "out"
             ? "TAM BIET <<"
@@ -262,12 +280,13 @@ export function SimulatorPage() {
               reason === "app_exit_request_auto_open" ? " (Tự động mở từ App Android!)" : ""
             }${plateInfo ? ` • Biển ${plateInfo}` : ""}`
           );
-          openBarrierTemporarily(dir, [line1, line2], 4000).catch(error =>
-            console.error("Unable to open simulator barrier:", error)
-          );
+          openBarrierTemporarily(dir, [line1, line2], 4000)
+            .then(() => ackDeviceCommand(command.id, "executed"))
+            .then(() => refreshAll())
+            .catch(error => console.error("Unable to open simulator barrier:", error));
         }
       });
-  }, [commands, appendLog, closeBarrier, openBarrierTemporarily]);
+  }, [commands, appendLog, closeBarrier, openBarrierTemporarily, refreshAll]);
 
   // Đồng bộ trạng thái Cổng RA nếu hết chờ xác nhận trên session
   useEffect(() => {
@@ -289,6 +308,7 @@ export function SimulatorPage() {
         `O ${slot.id}: ${nextOccupied ? "DA DO XE" : "DA TRONG"}`,
         `CON TRONG: ${Math.max(0, (lot?.availableSlots ?? slots.filter((s) => !s.sensorOccupied && s.status === "available").length) + (nextOccupied ? -1 : 1))} O`,
       ]);
+      void refreshAll();
     } catch (err: any) {
       appendLog("error", `Lỗi bật/tắt cảm biến ${slot.id}: ${err.message}`);
     }
@@ -298,10 +318,7 @@ export function SimulatorPage() {
     setIsBusyIn(true);
     try {
       const targetPlate = forceUnrecognized ? "" : inPlate.trim();
-      let imageUrl = "";
-      if (inImageFile) {
-        imageUrl = await uploadSimPlateImage(inImageFile, "in");
-      }
+      const imageUrl = inImageUrl.trim();
 
       const res = await simulateGateIn({
         plateRaw: targetPlate,
@@ -332,7 +349,8 @@ export function SimulatorPage() {
         await syncVirtualDeviceState({ barrierInOpen: false, gateInState: "DENIED" });
         appendLog("error", `Cổng VÀO từ chối xe ${res.plateNormalized}: Bãi đã đầy.`);
       }
-      setInImageFile(null);
+      setInImageUrl("");
+      void refreshAll();
     } catch (err: any) {
       appendLog("error", `Lỗi giả lập Cổng VÀO: ${err.message}`);
     } finally {
@@ -344,10 +362,7 @@ export function SimulatorPage() {
     setIsBusyOut(true);
     try {
       const targetPlate = overridePlate !== undefined ? overridePlate : outPlate.trim();
-      let imageUrl = "";
-      if (outImageFile) {
-        imageUrl = await uploadSimPlateImage(outImageFile, "out");
-      }
+      const imageUrl = outImageUrl.trim();
 
       const res = await simulateGateOut({
         plateRaw: targetPlate,
@@ -380,7 +395,8 @@ export function SimulatorPage() {
           } → Đã bật chờ duyệt trên Admin Dashboard.`
         );
       }
-      setOutImageFile(null);
+      setOutImageUrl("");
+      void refreshAll();
     } catch (err: any) {
       appendLog("error", `Lỗi giả lập Cổng RA: ${err.message}`);
     } finally {
@@ -397,6 +413,7 @@ export function SimulatorPage() {
         `Xe đã lùi khỏi Cổng RA (đã xóa cờ waitingAtExitGate trên ${cleared} phiên).`
       );
       setLcdLines(["SMART PARKING", "XE DA LUI CONG RA"]);
+      void refreshAll();
     } catch (err: any) {
       appendLog("error", `Lỗi khi lùi xe khỏi Cổng RA: ${err.message}`);
     }
@@ -414,6 +431,7 @@ export function SimulatorPage() {
       setLcdLines(["SMART PARKING", "DA RESET BAI DO"]);
       await resetParkingLotSensors(slots);
       appendLog("info", "Đã đặt lại cảm biến 4 ô & đóng cả 2 thanh barie về IDLE.");
+      void refreshAll();
     } catch (err: any) {
       appendLog("error", `Lỗi reset bãi đỗ: ${err.message}`);
     } finally {
@@ -513,9 +531,21 @@ export function SimulatorPage() {
   };
 
   return (
-    <div className="min-h-screen bg-slate-950 text-slate-100 font-sans antialiased">
+    <div
+      className={
+        embedded
+          ? "bg-slate-950 text-slate-100 rounded-3xl border border-slate-800 shadow-2xl overflow-hidden font-sans antialiased"
+          : "min-h-screen bg-slate-950 text-slate-100 font-sans antialiased"
+      }
+    >
       {/* Top Bar */}
-      <header className="border-b border-slate-800 bg-slate-900/90 backdrop-blur px-6 py-4 sticky top-0 z-20">
+      <header
+        className={
+          embedded
+            ? "border-b border-slate-800 bg-slate-900/90 px-6 py-4"
+            : "border-b border-slate-800 bg-slate-900/90 backdrop-blur px-6 py-4 sticky top-0 z-20"
+        }
+      >
         <div className="max-w-7xl mx-auto flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center space-x-3">
             <div className="p-2.5 rounded-xl bg-emerald-500/20 border border-emerald-500/40 text-emerald-400">
@@ -524,7 +554,7 @@ export function SimulatorPage() {
             <div>
               <div className="flex items-center space-x-2.5">
                 <h1 className="text-lg font-extrabold tracking-tight text-white">
-                  Mô hình Bãi đỗ Ảo (IoT Hardware Simulator)
+                  Mô hình Bãi đỗ Ảo (Web Parking Simulator)
                 </h1>
                 <span className="inline-flex items-center space-x-1.5 text-[11px] font-bold px-2.5 py-0.5 rounded-full bg-emerald-500/20 text-emerald-300 border border-emerald-500/40">
                   <span className="w-2 h-2 rounded-full bg-emerald-400 animate-ping" />
@@ -532,7 +562,7 @@ export function SimulatorPage() {
                 </span>
               </div>
               <p className="text-xs text-slate-400 mt-0.5">
-                Thay thế mô hình ESP32 vật lý • Đồng bộ qua Parking API ({SIM_LOT_ID})
+                Đồng bộ trực tiếp qua Parking API ({SIM_LOT_ID})
               </p>
             </div>
           </div>
@@ -548,13 +578,24 @@ export function SimulatorPage() {
               <span>Reset Bãi & Barie</span>
             </button>
 
-            <a
-              href={window.location.pathname}
-              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-lg shadow-emerald-600/20 transition"
-            >
-              <ArrowLeft className="w-3.5 h-3.5" />
-              <span>Mở Admin Dashboard</span>
-            </a>
+            {embedded ? (
+              <button
+                type="button"
+                onClick={() => window.open(`${window.location.pathname}?sim=1`, "_blank")}
+                className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-lg shadow-emerald-600/20 transition"
+              >
+                <ExternalLink className="w-3.5 h-3.5" />
+                <span>Mở cửa sổ riêng</span>
+              </button>
+            ) : (
+              <a
+                href={window.location.pathname}
+                className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-emerald-600 hover:bg-emerald-500 text-xs font-bold text-white shadow-lg shadow-emerald-600/20 transition"
+              >
+                <ArrowLeft className="w-3.5 h-3.5" />
+                <span>Mở Admin Dashboard</span>
+              </a>
+            )}
           </div>
         </div>
       </header>
@@ -728,10 +769,10 @@ export function SimulatorPage() {
             <div>
               <h2 className="text-sm font-bold uppercase tracking-wider text-slate-200 flex items-center space-x-2">
                 <Monitor className="w-4 h-4 text-emerald-400" />
-                <span>Màn Hình Phần Cứng Ảo</span>
+                <span>Màn Hình Hiển Thị Cổng &amp; Bãi Đỗ</span>
               </h2>
               <p className="text-xs text-slate-400 mt-1">
-                Mô phỏng màn hình LCD cổng & OLED chỉ dẫn trên mô hình ESP32
+                Mô phỏng màn hình LCD cổng &amp; OLED chỉ dẫn bãi đỗ ảo (LCD / OLED)
               </p>
 
               {/* LCD 16x2 */}
@@ -850,29 +891,15 @@ export function SimulatorPage() {
                 </div>
               </div>
 
-              {/* Ảnh tùy chọn */}
-              <div className="flex items-center justify-between gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2">
-                <label className="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer flex-1 truncate">
-                  <ImagePlus className="w-4 h-4 text-emerald-400 flex-shrink-0" />
-                  <span className="truncate">
-                    {inImageFile ? inImageFile.name : "Đính kèm ảnh xe vào (tùy chọn)"}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => setInImageFile(e.target.files?.[0] || null)}
-                  />
-                </label>
-                {inImageFile && (
-                  <button
-                    type="button"
-                    onClick={() => setInImageFile(null)}
-                    className="text-slate-400 hover:text-rose-400 p-1"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
+              {/* URL ảnh tùy chọn */}
+              <div>
+                <input
+                  type="url"
+                  value={inImageUrl}
+                  onChange={(e) => setInImageUrl(e.target.value)}
+                  placeholder="URL ảnh xe vào (tùy chọn, có thể để trống)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-emerald-500"
+                />
               </div>
 
               <div className="flex flex-wrap gap-2.5 pt-1">
@@ -967,29 +994,15 @@ export function SimulatorPage() {
                 )}
               </div>
 
-              {/* Ảnh tùy chọn */}
-              <div className="flex items-center justify-between gap-2 bg-slate-950/70 border border-slate-800 rounded-xl px-3 py-2">
-                <label className="flex items-center space-x-2 text-xs text-slate-300 cursor-pointer flex-1 truncate">
-                  <ImagePlus className="w-4 h-4 text-sky-400 flex-shrink-0" />
-                  <span className="truncate">
-                    {outImageFile ? outImageFile.name : "Đính kèm ảnh xe ra (tùy chọn)"}
-                  </span>
-                  <input
-                    type="file"
-                    accept="image/*"
-                    className="hidden"
-                    onChange={(e) => setOutImageFile(e.target.files?.[0] || null)}
-                  />
-                </label>
-                {outImageFile && (
-                  <button
-                    type="button"
-                    onClick={() => setOutImageFile(null)}
-                    className="text-slate-400 hover:text-rose-400 p-1"
-                  >
-                    <X className="w-3.5 h-3.5" />
-                  </button>
-                )}
+              {/* URL ảnh tùy chọn */}
+              <div>
+                <input
+                  type="url"
+                  value={outImageUrl}
+                  onChange={(e) => setOutImageUrl(e.target.value)}
+                  placeholder="URL ảnh xe ra (tùy chọn, có thể để trống)"
+                  className="w-full px-3 py-2 rounded-xl bg-slate-950/70 border border-slate-800 text-xs text-slate-200 placeholder:text-slate-500 focus:outline-none focus:ring-2 focus:ring-sky-500"
+                />
               </div>
 
               <div className="flex flex-wrap gap-2.5 pt-1">
@@ -1017,13 +1030,13 @@ export function SimulatorPage() {
           </section>
         </div>
 
-        {/* Khu vực dưới: Nhật ký tín hiệu phần cứng ảo + GateEvents gần nhất */}
+        {/* Khu vực dưới: Nhật ký tín hiệu Web Giả lập + GateEvents gần nhất */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-6">
           <section className="lg:col-span-7 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center space-x-2">
                 <Terminal className="w-4 h-4 text-emerald-400" />
-                <h3 className="text-sm font-bold text-white">Nhật ký tín hiệu phần cứng ảo</h3>
+                <h3 className="text-sm font-bold text-white">Nhật ký tín hiệu Web Giả lập</h3>
               </div>
               <button
                 type="button"
@@ -1065,7 +1078,7 @@ export function SimulatorPage() {
           <section className="lg:col-span-5 bg-slate-900 border border-slate-800 rounded-2xl p-5 shadow-xl">
             <div className="flex items-center justify-between pb-3 border-b border-slate-800">
               <div className="flex items-center space-x-2">
-                <Cpu className="w-4 h-4 text-sky-400" />
+                <Monitor className="w-4 h-4 text-sky-400" />
                 <h3 className="text-sm font-bold text-white">Trạng thái GateEvents gần nhất</h3>
               </div>
               <span className="text-[11px] font-mono text-slate-400">{events.length} sự kiện</span>

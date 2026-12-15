@@ -142,7 +142,7 @@ export interface DeviceCommand {
   deviceId: string;
   action: string;
   payload?: any;
-  status: "pending" | "sent" | "failed";
+  status: "pending" | "sent" | "executed" | "failed";
   createdBy?: string;
   createdAt?: any;
 }

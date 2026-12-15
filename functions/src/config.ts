@@ -4,9 +4,9 @@
 export const REGION = "asia-southeast1";
 
 export const BUSINESS_CONFIG = {
-  // Thiết bị & Bãi Live mặc định (Chuẩn Repo 1)
+  // Thiết bị giả lập & Bãi Live mặc định
   DEFAULT_LOT_ID: "lot_live_01",
-  DEFAULT_DEVICE_ID: "ESP32_PARKING_01",
+  DEFAULT_DEVICE_ID: "WEB_SIM_01",
 
   // Bãi đỗ & Block tính phí mặc định (theo giờ: 20.000đ/giờ, chưa đủ 1h vẫn tính 1h)
   DEFAULT_PRICE_PER_BLOCK: 20000, // 20.000đ
