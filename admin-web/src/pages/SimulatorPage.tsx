@@ -39,6 +39,7 @@ import {
   syncVirtualDeviceState,
   toggleSlotSensor,
 } from "../services/simulatorService";
+import { ConfirmModal } from "../components/CommonModals";
 
 interface Props {
   embedded?: boolean;
@@ -89,6 +90,7 @@ export function SimulatorPage({ embedded = false }: Props) {
   const [isBusyIn, setIsBusyIn] = useState(false);
   const [isBusyOut, setIsBusyOut] = useState(false);
   const [isResetting, setIsResetting] = useState(false);
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
   const [logs, setLogs] = useState<SimulatorLog[]>([]);
 
   const refreshAll = useCallback(
@@ -428,9 +430,13 @@ export function SimulatorPage({ embedded = false }: Props) {
       setBarrierOutOpen(false);
       setGateInState("IDLE");
       setGateOutState("IDLE");
-      setLcdLines(["SMART PARKING", "DA RESET BAI DO"]);
-      await resetParkingLotSensors(slots);
-      appendLog("info", "Đã đặt lại cảm biến 4 ô & đóng cả 2 thanh barie về IDLE.");
+      const res = await resetParkingLotSensors();
+      setLcdLines(["SMART PARKING", "TAT CA O DA TRONG"]);
+      appendLog(
+        "info",
+        `Đã reset ${res.resetSlots} ô đỗ về trống (đóng ${res.closedSessions} phiên, hủy ${res.cancelledReservations} đặt chỗ) & đưa 2 barie về IDLE.`
+      );
+      setConfirmResetOpen(false);
       void refreshAll();
     } catch (err: any) {
       appendLog("error", `Lỗi reset bãi đỗ: ${err.message}`);
@@ -570,12 +576,12 @@ export function SimulatorPage({ embedded = false }: Props) {
           <div className="flex items-center space-x-3">
             <button
               type="button"
-              onClick={handleResetAll}
+              onClick={() => setConfirmResetOpen(true)}
               disabled={isResetting}
-              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-bold text-slate-200 transition disabled:opacity-50"
+              className="inline-flex items-center space-x-2 px-4 py-2 rounded-xl bg-rose-600/20 hover:bg-rose-600/30 border border-rose-500/40 text-xs font-bold text-rose-200 transition disabled:opacity-50"
             >
               <RotateCcw className={`w-3.5 h-3.5 ${isResetting ? "animate-spin" : ""}`} />
-              <span>Reset Bãi & Barie</span>
+              <span>Reset Tất Cả Ô Trống</span>
             </button>
 
             {embedded ? (
@@ -1119,6 +1125,18 @@ export function SimulatorPage({ embedded = false }: Props) {
           </section>
         </div>
       </main>
+
+      <ConfirmModal
+        isOpen={confirmResetOpen}
+        title="Reset toàn bộ bãi đỗ về trống?"
+        message="Thao tác này sẽ đưa tất cả ô đỗ về trạng thái trống (available), đặt cảm biến IR về 0, đóng các phiên đỗ/đặt chỗ đang hoạt động và đóng 2 barie."
+        confirmText="Reset Tất Cả Ô Trống"
+        cancelText="Hủy"
+        isDestructive
+        isLoading={isResetting}
+        onConfirm={handleResetAll}
+        onClose={() => setConfirmResetOpen(false)}
+      />
     </div>
   );
 }

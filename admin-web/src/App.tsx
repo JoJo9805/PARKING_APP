@@ -57,14 +57,25 @@ function DashboardContent() {
   const showError = (msg: string) => setToast({ message: msg, type: "error" });
 
   // Hooks dữ liệu realtime
-  const { lot, loading: loadingLot, updateConfig } = useLot("lot_live_01");
-  const { slots, loading: loadingSlots } = useSlots("lot_live_01");
-  const { events, loading: loadingEvents } = useGateEvents("lot_live_01", 50);
-  const { sessions, loading: loadingSessions } = useSessions(50);
-  const { reservations, loading: loadingReservations } = useReservations(50);
-  const { devices, loading: loadingDevices } = useDevices();
-  const { commands, loading: loadingCommands } = useDeviceCommands(20);
+  const { lot, loading: loadingLot, updateConfig, refetch: refetchLot } = useLot("lot_live_01");
+  const { slots, loading: loadingSlots, refetch: refetchSlots } = useSlots("lot_live_01");
+  const { events, loading: loadingEvents, refetch: refetchEvents } = useGateEvents("lot_live_01", 50);
+  const { sessions, loading: loadingSessions, refetch: refetchSessions } = useSessions(50);
+  const { reservations, loading: loadingReservations, refetch: refetchReservations } = useReservations(50);
+  const { devices, loading: loadingDevices, refetch: refetchDevices } = useDevices();
+  const { commands, loading: loadingCommands, refetch: refetchCommands } = useDeviceCommands(20);
   const { transactions, loading: loadingTransactions } = useTransactions(100);
+
+  const refreshAllData = () =>
+    Promise.allSettled([
+      refetchLot(),
+      refetchSlots(),
+      refetchEvents(),
+      refetchSessions(),
+      refetchReservations(),
+      refetchDevices(),
+      refetchCommands(),
+    ]);
 
   const isGateOnline = lot?.deviceOnline ?? false;
   const activeSessions = sessions.filter((s) => s.status === "active");
@@ -235,6 +246,9 @@ function DashboardContent() {
               slots={slots}
               transactions={transactions}
               isLoading={loadingSlots || loadingLot}
+              onSuccess={showSuccess}
+              onError={showError}
+              onAfterReset={refreshAllData}
             />
           )}
 

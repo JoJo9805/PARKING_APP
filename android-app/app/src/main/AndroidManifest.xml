@@ -66,6 +66,8 @@
                 <action android:name="com.iotparking.app.ACTION_DISMISS_ONGOING" />
                 <action android:name="com.iotparking.app.ACTION_EXTEND_SESSION_30" />
                 <action android:name="com.iotparking.app.ACTION_EXTEND_SESSION_60" />
+                <action android:name="com.iotparking.app.ACTION_CONFIRM_EXIT" />
+                <action android:name="com.iotparking.app.ACTION_CANCEL_EXIT" />
             </intent-filter>
         </receiver>
 
@@ -80,11 +82,6 @@
                 android:name="android.appwidget.provider"
                 android:resource="@xml/parking_widget_info" />
         </receiver>
-
-        <!-- Google Maps API Key -->
-        <meta-data
-            android:name="com.google.android.geo.API_KEY"
-            android:value="${MAPS_API_KEY}" />
 
         <!-- Kênh thông báo FCM mặc định -->
         <meta-data

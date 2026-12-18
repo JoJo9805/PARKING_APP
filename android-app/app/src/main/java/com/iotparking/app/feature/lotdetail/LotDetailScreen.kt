@@ -54,7 +54,6 @@ import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.OfflineBanner
 import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.designsystem.component.ParkingSecondaryButton
-import com.iotparking.app.core.designsystem.component.SlotMapView
 import com.iotparking.app.core.designsystem.theme.SuccessGreen
 import com.iotparking.app.core.designsystem.theme.WarningAmber
 
@@ -63,7 +62,7 @@ import com.iotparking.app.core.designsystem.theme.WarningAmber
 fun LotDetailScreen(
     viewModel: LotDetailViewModel,
     onNavigateBack: () -> Unit,
-    onNavigateToSlotSelection: (String) -> Unit
+    onNavigateToReserve: (String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
@@ -101,7 +100,7 @@ fun LotDetailScreen(
                             context.startActivity(fallbackIntent)
                         }
                     },
-                    onReserveClick = { onNavigateToSlotSelection(lot.id) }
+                    onReserveClick = { onNavigateToReserve(lot.id) }
                 )
             }
         }
@@ -277,16 +276,66 @@ fun LotDetailScreen(
 
                     Spacer(modifier = Modifier.height(20.dp))
 
-                    // Sơ đồ ô đỗ xe thời gian thực
+                    // Thông tin chỗ trống & tiện ích
                     Text(
-                        text = "Sơ đồ bãi đỗ xe (${uiState.liveAvailableSlots}/${lot.totalSlots} chỗ trống)",
+                        text = "Tình trạng chỗ đỗ",
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
-                    SlotMapView(
-                        slots = uiState.slots,
-                        showNavigationHint = true
-                    )
+                    Card(
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = RoundedCornerShape(12.dp),
+                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
+                    ) {
+                        Column(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .padding(16.dp),
+                            verticalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
+                            Row(
+                                modifier = Modifier.fillMaxWidth(),
+                                horizontalArrangement = Arrangement.SpaceBetween,
+                                verticalAlignment = Alignment.CenterVertically
+                            ) {
+                                Text(
+                                    text = "Chỗ trống hiện tại",
+                                    style = MaterialTheme.typography.bodyMedium,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                                Text(
+                                    text = "${uiState.liveAvailableSlots} / ${lot.totalSlots} chỗ trống",
+                                    style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
+                                    color = if (uiState.liveAvailableSlots > 0) SuccessGreen else MaterialTheme.colorScheme.error
+                                )
+                            }
+
+                            if (lot.hasRoof || lot.hasEv) {
+                                Row(horizontalArrangement = Arrangement.spacedBy(16.dp)) {
+                                    if (lot.hasRoof) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.Roofing, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Có mái che", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                    if (lot.hasEv) {
+                                        Row(verticalAlignment = Alignment.CenterVertically) {
+                                            Icon(Icons.Default.ElectricCar, contentDescription = null, modifier = Modifier.size(16.dp))
+                                            Spacer(modifier = Modifier.width(4.dp))
+                                            Text("Có sạc xe điện (EV)", style = MaterialTheme.typography.bodySmall)
+                                        }
+                                    }
+                                }
+                            }
+
+                            Text(
+                                text = "Hệ thống sẽ tự động xếp vị trí đỗ phù hợp khi bạn xác nhận đặt chỗ.",
+                                style = MaterialTheme.typography.bodySmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
 
                     Spacer(modifier = Modifier.height(80.dp))
                 }

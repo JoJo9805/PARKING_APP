@@ -151,6 +151,8 @@ $authOutLog = Join-Path $runDir "auth-emulator.log"
 $authErrLog = Join-Path $runDir "auth-emulator.err.log"
 $adminOutLog = Join-Path $runDir "admin-web.log"
 $adminErrLog = Join-Path $runDir "admin-web.err.log"
+$emulatorDataDir = Join-Path $runDir "emulator-data"
+$exportMetadata = Join-Path $emulatorDataDir "firebase-export-metadata.json"
 
 $authPid = $existingPids.authEmulatorPid
 if (-not $SkipAuthEmulator -and $authEmulatorHost) {
@@ -162,9 +164,16 @@ if (-not $SkipAuthEmulator -and $authEmulatorHost) {
             Write-Host "[ERROR] 'firebase' CLI not found. Install firebase-tools or run with -SkipAuthEmulator." -ForegroundColor Red
             exit 1
         }
+        $fbCmdLine = "firebase emulators:start --only auth --project $firebaseProjectId"
+        if (Test-Path $exportMetadata) {
+            Write-Host "[INFO] Importing saved Auth accounts from .run\emulator-data" -ForegroundColor Cyan
+            $fbCmdLine = "$fbCmdLine --import=`"$emulatorDataDir`" --export-on-exit=`"$emulatorDataDir`""
+        } else {
+            $fbCmdLine = "$fbCmdLine --export-on-exit=`"$emulatorDataDir`""
+        }
         Write-Host "[STEP] Starting Firebase Auth Emulator (project: $firebaseProjectId)..." -ForegroundColor Green
         $authProc = Start-Process -FilePath "cmd.exe" `
-            -ArgumentList "/c", "firebase emulators:start --only auth --project $firebaseProjectId" `
+            -ArgumentList "/c", $fbCmdLine `
             -WorkingDirectory $Root `
             -WindowStyle Hidden `
             -RedirectStandardOutput $authOutLog `
@@ -257,6 +266,7 @@ Write-Host ("  Web Simulator   : http://localhost:3000/?sim=1")
 Write-Host ("  API Health      : http://127.0.0.1:{0}/health" -f $apiPort)
 if (-not $SkipAuthEmulator -and $authEmulatorHost) {
     Write-Host ("  Auth Emulator   : http://localhost:4000/auth (127.0.0.1:9099)")
+    Write-Host ("  Auth data dir   : {0}" -f $emulatorDataDir)
 }
 Write-Host ("  Logs directory  : {0}" -f $runDir)
 Write-Host ("  Stop command    : .\stop.ps1")

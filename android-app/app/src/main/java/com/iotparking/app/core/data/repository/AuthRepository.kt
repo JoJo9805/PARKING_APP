@@ -21,7 +21,6 @@ interface AuthRepository {
     suspend fun signIn(email: String, pass: String): Result<FirebaseUser>
     suspend fun signUp(email: String, pass: String, displayName: String): Result<FirebaseUser>
     suspend fun sendPasswordResetEmail(email: String): Result<Unit>
-    suspend fun sendEmailVerification(): Result<Unit>
     suspend fun updatePassword(newPass: String): Result<Unit>
     suspend fun signOut(): Result<Unit>
     fun reloadUser(): Result<Unit>
@@ -76,9 +75,6 @@ class AuthRepositoryImpl @Inject constructor(
             )
             registerCurrentFcmToken()
 
-            // Gửi email xác minh
-            user.sendEmailVerification()
-
             Result.success(user)
         } catch (e: Exception) {
             Result.failure(e)
@@ -88,15 +84,6 @@ class AuthRepositoryImpl @Inject constructor(
     override suspend fun sendPasswordResetEmail(email: String): Result<Unit> {
         return try {
             auth.sendPasswordResetEmail(email).await()
-            Result.success(Unit)
-        } catch (e: Exception) {
-            Result.failure(e)
-        }
-    }
-
-    override suspend fun sendEmailVerification(): Result<Unit> {
-        return try {
-            auth.currentUser?.sendEmailVerification()?.await()
             Result.success(Unit)
         } catch (e: Exception) {
             Result.failure(e)

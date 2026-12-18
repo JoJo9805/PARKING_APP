@@ -243,13 +243,20 @@ export async function ackDeviceCommand(
   );
 }
 
-export async function resetParkingLotSensors(slots: Slot[]): Promise<void> {
-  await Promise.all(slots.map(slot =>
-    parkingApi(
-      `/api/v1/admin/lots/${encodeURIComponent(SIM_LOT_ID)}/slots/${encodeURIComponent(slot.id)}/sensor`,
-      apiJson("POST", { occupied: false })
-    )
-  ));
+export interface LotResetResult {
+  reset: boolean;
+  lotId: string;
+  resetSlots: number;
+  availableSlots: number;
+  cancelledReservations: number;
+  closedSessions: number;
+}
+
+export async function resetParkingLotSensors(): Promise<LotResetResult> {
+  const result = await parkingApi<LotResetResult>(
+    `/api/v1/admin/lots/${encodeURIComponent(SIM_LOT_ID)}/reset`,
+    apiJson("POST", {})
+  );
   await syncVirtualDeviceState({
     online: true,
     barrierInOpen: false,
@@ -257,4 +264,5 @@ export async function resetParkingLotSensors(slots: Slot[]): Promise<void> {
     gateInState: "IDLE",
     gateOutState: "IDLE",
   });
+  return result;
 }

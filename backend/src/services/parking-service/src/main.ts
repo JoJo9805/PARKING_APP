@@ -1208,6 +1208,106 @@ app.post<{ Params: { lotId: string; slotId: string } }>(
   }
 );
 
+app.post<{ Params: { lotId: string } }>(
+  "/api/v1/admin/lots/:lotId/reset",
+  async request => {
+    const principal = requireAdmin(request);
+    const lotId = request.params.lotId;
+    return withTransaction(async client => {
+      const lotResult = await client.query(
+        "SELECT id, device_id FROM lots WHERE id = $1 FOR UPDATE",
+        [lotId]
+      );
+      if (!lotResult.rowCount) {
+        throw new HttpError(404, "LOT_NOT_FOUND", "Bãi đỗ không tồn tại.");
+      }
+      const deviceId = lotResult.rows[0].device_id as string | null;
+
+      const cancelledReservations = await client.query(
+        `UPDATE reservations SET status = 'cancelled',
+           cancel_reason = 'Admin reset bãi đỗ về trạng thái trống',
+           cancelled_at = now()
+         WHERE lot_id = $1 AND status = 'active'
+         RETURNING id`,
+        [lotId]
+      );
+
+      await client.query(
+        `DELETE FROM reservation_guards g
+         USING reservations r
+         WHERE g.reservation_id = r.id AND r.lot_id = $1`,
+        [lotId]
+      );
+
+      const closedSessions = await client.query(
+        `UPDATE sessions SET status = 'completed',
+           exit_requested = false, exit_requested_at = NULL, exit_request_expires_at = NULL,
+           waiting_at_exit_gate = false, waiting_at_exit_gate_at = NULL,
+           waiting_exit_gate_event_id = NULL, waiting_exit_image_url = NULL,
+           exit_time = now(),
+           duration_min = GREATEST(0, ROUND(EXTRACT(EPOCH FROM (now() - entry_time)) / 60.0)::integer),
+           fee = 0, amount_charged = 0, closed_by_admin = true,
+           close_reason = 'Admin reset bãi đỗ về trạng thái trống'
+         WHERE lot_id = $1 AND status = 'active'
+         RETURNING id`,
+        [lotId]
+      );
+
+      await client.query(
+        `UPDATE gate_events SET status = 'ignored', decision = 'denied',
+           deny_reason = 'Admin reset bãi đỗ', updated_at = now()
+         WHERE lot_id = $1 AND status IN ('pending', 'pending_manual')`,
+        [lotId]
+      );
+
+      const resetSlots = await client.query(
+        `UPDATE slots SET sensor_occupied = false, status = 'available',
+           reservation_id = NULL, session_id = NULL, updated_at = now()
+         WHERE lot_id = $1
+         RETURNING id`,
+        [lotId]
+      );
+
+      await refreshAvailableSlots(client, lotId);
+      await client.query(
+        `UPDATE lots SET barrier_open = false, barrier_in_open = false,
+           barrier_out_open = false, gate_in_state = 'IDLE', gate_out_state = 'IDLE',
+           updated_at = now()
+         WHERE id = $1`,
+        [lotId]
+      );
+
+      if (deviceId) {
+        await client.query(
+          `UPDATE devices SET barrier_in_open = false, barrier_out_open = false,
+             gate_in_state = 'IDLE', gate_out_state = 'IDLE'
+           WHERE id = $1`,
+          [deviceId]
+        );
+        await client.query(
+          `UPDATE device_commands SET status = 'executed', completed_at = now()
+           WHERE device_id = $1 AND status IN ('pending', 'sent')`,
+          [deviceId]
+        );
+      }
+
+      const summary = {
+        resetSlots: resetSlots.rowCount || 0,
+        cancelledReservations: cancelledReservations.rowCount || 0,
+        closedSessions: closedSessions.rowCount || 0,
+      };
+      await insertAuditEvent(client, "LOT_RESET", "lot", lotId, principal.uid, summary);
+
+      return {
+        reset: true,
+        lotId,
+        availableSlots: summary.resetSlots,
+        ...summary,
+      };
+    });
+  }
+);
+
 app.post("/api/v1/admin/gate-events", async request => {
   requireAdmin(request);
   return processGateEvent(request.body);

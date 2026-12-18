@@ -36,15 +36,12 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.EmptyState
 import com.iotparking.app.core.designsystem.theme.SuccessGreen
@@ -222,53 +219,6 @@ fun InvoiceDetailScreen(
                             isBold = true,
                             valueColor = MaterialTheme.colorScheme.primary
                         )
-                    }
-                }
-
-                // Images of vehicle Entry & Exit
-                if (session.entryImageUrl != null || session.exitImageUrl != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp),
-                        colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "Ảnh chụp đối soát AI camera",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Spacer(modifier = Modifier.height(12.dp))
-
-                            session.entryImageUrl?.let { url ->
-                                Text(text = "Ảnh xe vào cổng:", style = MaterialTheme.typography.bodySmall)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = "Ảnh xe vào",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(160.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                )
-                                Spacer(modifier = Modifier.height(12.dp))
-                            }
-
-                            session.exitImageUrl?.let { url ->
-                                Text(text = "Ảnh xe ra cổng:", style = MaterialTheme.typography.bodySmall)
-                                Spacer(modifier = Modifier.height(6.dp))
-                                AsyncImage(
-                                    model = url,
-                                    contentDescription = "Ảnh xe ra",
-                                    contentScale = ContentScale.Crop,
-                                    modifier = Modifier
-                                        .fillMaxWidth()
-                                        .height(160.dp)
-                                        .clip(RoundedCornerShape(8.dp))
-                                )
-                            }
-                        }
                     }
                 }
 

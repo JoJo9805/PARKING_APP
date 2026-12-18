@@ -19,9 +19,6 @@ sealed class Route(val route: String) {
     data object LotDetail : Route("lot_detail/{lotId}") {
         fun createRoute(lotId: String) = "lot_detail/$lotId"
     }
-    data object SlotSelection : Route("slot_selection/{lotId}") {
-        fun createRoute(lotId: String) = "slot_selection/$lotId"
-    }
     data object ReservationConfirm : Route("reservation_confirm/{lotId}/{slotId}") {
         fun createRoute(lotId: String, slotId: String) = "reservation_confirm/$lotId/$slotId"
     }

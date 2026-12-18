@@ -12,6 +12,7 @@ import com.iotparking.app.core.domain.TimeOffsetProvider
 import com.iotparking.app.core.domain.model.Lot
 import com.iotparking.app.core.domain.model.Session
 import com.iotparking.app.core.domain.model.SessionStatus
+import com.iotparking.app.core.notification.OngoingSessionNotifier
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
@@ -48,7 +49,8 @@ class SessionViewModel @Inject constructor(
     private val sessionRepository: SessionRepository,
     private val lotRepository: LotRepository,
     private val authRepository: AuthRepository,
-    private val timeOffsetProvider: TimeOffsetProvider
+    private val timeOffsetProvider: TimeOffsetProvider,
+    private val ongoingSessionNotifier: OngoingSessionNotifier
 ) : ViewModel() {
 
     private val sessionId: String? = savedStateHandle["sessionId"]
@@ -100,6 +102,7 @@ class SessionViewModel @Inject constructor(
                     isWaitingAtExitGate = false
                 )
             }
+            ongoingSessionNotifier.reconcile()
             return
         }
 
@@ -158,6 +161,8 @@ class SessionViewModel @Inject constructor(
 
                     val exitRemSec = computeExitRemainingSeconds(session, serverNow)
                     val waitingAtExit = computeIsWaitingAtExitGate(session, serverNow)
+                    val prevWaiting = _uiState.value.isWaitingAtExitGate
+                    val prevExitActive = _uiState.value.isExitRequestActive
 
                     _uiState.update {
                         it.copy(
@@ -169,8 +174,8 @@ class SessionViewModel @Inject constructor(
                         )
                     }
 
-                    // Cập nhật phí mỗi phút
-                    if (elapsedSec % 60 == 0L) {
+                    // Cập nhật phí mỗi phút hoặc khi trạng thái chờ / lệnh ra thay đổi
+                    if (elapsedSec % 60 == 0L || waitingAtExit != prevWaiting || (exitRemSec > 0L) != prevExitActive) {
                         updateFee()
                     }
                 }
@@ -194,6 +199,26 @@ class SessionViewModel @Inject constructor(
                 depositApplied = session.depositApplied ?: 0L
             )
             _uiState.update { it.copy(feeResult = feeResult) }
+            if (session.status == SessionStatus.ACTIVE) {
+                val waitingAtExit = computeIsWaitingAtExitGate(session, serverNow)
+                val activeExitExpiresAt = if (computeExitRemainingSeconds(session, serverNow) > 0L) {
+                    session.exitRequestExpiresAt
+                } else {
+                    null
+                }
+                ongoingSessionNotifier.show(
+                    sessionId = session.id,
+                    lotName = session.lotName,
+                    slotCode = session.plateDisplay,
+                    entryTimeMillis = session.entryTime,
+                    estimatedFee = feeResult.fee,
+                    isWaitingAtExitGate = waitingAtExit,
+                    waitingAtExitGateAt = session.waitingAtExitGateAt,
+                    exitRequestExpiresAt = activeExitExpiresAt
+                )
+            } else {
+                ongoingSessionNotifier.reconcile()
+            }
         }
     }
 
@@ -226,6 +251,8 @@ class SessionViewModel @Inject constructor(
                 if (autoOpenedGate) {
                     val fee = (data?.get("fee") as? Number)?.toLong()
                     val feeLine = if (fee != null) "\nPhí đỗ xe: ${fee}đ." else ""
+                    ongoingSessionNotifier.cancel()
+                    ongoingSessionNotifier.reconcile()
                     _uiState.update {
                         it.copy(
                             isLoading = false,
@@ -251,6 +278,7 @@ class SessionViewModel @Inject constructor(
                             isWaitingAtExitGate = false
                         )
                     }
+                    updateFee()
                 }
             } else {
                 _uiState.update {
@@ -277,6 +305,8 @@ class SessionViewModel @Inject constructor(
                         exitRequestRemainingSeconds = 0L
                     )
                 }
+                ongoingSessionNotifier.stopExitCountdown()
+                updateFee()
             } else {
                 _uiState.update {
                     it.copy(

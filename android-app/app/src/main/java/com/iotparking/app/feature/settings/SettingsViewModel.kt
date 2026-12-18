@@ -20,7 +20,6 @@ import javax.inject.Inject
 data class SettingsUiState(
     val user: User? = null,
     val email: String = "",
-    val isEmailVerified: Boolean = false,
     val themeMode: String = "SYSTEM",
     val locale: String = "vi",
     val reminderEnabled: Boolean = true,
@@ -54,8 +53,7 @@ class SettingsViewModel @Inject constructor(
 
         _uiState.update {
             it.copy(
-                email = currentUser.email ?: "",
-                isEmailVerified = currentUser.isEmailVerified
+                email = currentUser.email ?: ""
             )
         }
 
@@ -153,23 +151,6 @@ class SettingsViewModel @Inject constructor(
     fun setReminderMinutes(minutes: Int) {
         viewModelScope.launch {
             preferencesDataStore.setReminderMinutes(minutes)
-        }
-    }
-
-    fun sendEmailVerification() {
-        viewModelScope.launch {
-            _uiState.update { it.copy(isLoading = true) }
-            val result = authRepository.sendEmailVerification()
-            if (result.isSuccess) {
-                _uiState.update {
-                    it.copy(
-                        isLoading = false,
-                        successMessage = "Đã gửi email xác minh. Hãy kiểm tra hộp thư!"
-                    )
-                }
-            } else {
-                _uiState.update { it.copy(isLoading = false, errorMessage = "Gửi email xác minh thất bại") }
-            }
         }
     }
 

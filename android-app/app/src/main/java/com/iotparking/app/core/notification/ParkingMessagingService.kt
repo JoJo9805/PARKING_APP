@@ -65,6 +65,7 @@ class ParkingMessagingService : FirebaseMessagingService() {
             "RESERVATION_EXPIRED" -> handleReservationExpired(data)
             "PLANNED_DURATION_NEAR" -> handlePlannedDurationNear(data)
             "WALLET_CHANGED" -> handleWalletChanged(data)
+            "EXIT_WAITING_CONFIRM" -> handleExitWaitingConfirm(data)
         }
     }
 
@@ -167,7 +168,27 @@ class ParkingMessagingService : FirebaseMessagingService() {
         } catch (_: SecurityException) { }
 
         // 3. Cập nhật Widget
+        scope.launch { ongoingSessionNotifier.reconcile() }
         ParkingWidgetReceiver.update(this)
+    }
+
+    private fun handleExitWaitingConfirm(data: Map<String, String>) {
+        val sessionId = data["sessionId"] ?: ""
+        val lotName = data["lotName"] ?: ""
+        val plate = data["plate"] ?: ""
+        val title = data["title"]
+        val body = data["body"]
+
+        ongoingSessionNotifier.showExitWaitingAlert(
+            sessionId = sessionId,
+            lotName = lotName,
+            plateDisplay = plate,
+            title = title,
+            body = body
+        )
+        scope.launch {
+            ongoingSessionNotifier.reconcile()
+        }
     }
 
     private fun handleReservationExpiring(data: Map<String, String>) {

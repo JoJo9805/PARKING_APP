@@ -59,9 +59,6 @@
     <string name="password_changed_success">Đổi mật khẩu thành công.</string>
     <string name="sign_out">Đăng xuất</string>
     <string name="sign_out_confirm">Bạn có chắc chắn muốn đăng xuất?</string>
-    <string name="email_not_verified">Vui lòng xác minh email trước khi tiếp tục.</string>
-    <string name="send_verification_email">Gửi email xác minh</string>
-    <string name="verification_email_sent">Đã gửi email xác minh. Vui lòng kiểm tra hộp thư.</string>
 
     <!-- Validation -->
     <string name="error_email_required">Vui lòng nhập email.</string>

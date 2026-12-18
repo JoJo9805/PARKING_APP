@@ -1,7 +1,8 @@
 [CmdletBinding()]
 param(
     [switch]$Volumes,
-    [switch]$KeepDocker
+    [switch]$KeepDocker,
+    [switch]$ClearAuthData
 )
 
 $ErrorActionPreference = "Continue"
@@ -54,8 +55,48 @@ function Stop-PortProcess {
     }
 }
 
+function Test-PortListening {
+    param([int]$Port)
+    $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    return $null -ne $conn
+}
+
+function Read-FirebaseProjectId {
+    param([string]$EnvPath)
+    if (Test-Path $EnvPath) {
+        foreach ($rawLine in (Get-Content -Path $EnvPath)) {
+            $line = $rawLine.Trim()
+            if ($line -match '^FIREBASE_PROJECT_ID=(.+)$') {
+                return $matches[1].Trim().Trim('"').Trim("'")
+            }
+        }
+    }
+    return "demo-iot-parking-smart"
+}
+
 $runDir = Join-Path $Root ".run"
 $pidsPath = Join-Path $runDir "pids.json"
+$emulatorDataDir = Join-Path $runDir "emulator-data"
+$backendEnvPath = Join-Path $Root "backend\.env"
+
+if (-not $ClearAuthData -and (Test-PortListening -Port 9099)) {
+    $fbCmd = Get-Command firebase -ErrorAction SilentlyContinue
+    if ($fbCmd) {
+        $firebaseProjectId = Read-FirebaseProjectId -EnvPath $backendEnvPath
+        Write-Host "[STEP] Exporting Firebase Auth accounts to .run\emulator-data..." -ForegroundColor Green
+        Push-Location $Root
+        try {
+            firebase emulators:export --force --only auth --project $firebaseProjectId "$emulatorDataDir"
+            if ($LASTEXITCODE -eq 0) {
+                Write-Host "[OK] Saved Firebase Auth accounts to .run\emulator-data." -ForegroundColor Green
+            } else {
+                Write-Host "[WARN] Failed to export Auth Emulator data (exit code $LASTEXITCODE)." -ForegroundColor Yellow
+            }
+        } finally {
+            Pop-Location
+        }
+    }
+}
 
 if (Test-Path $pidsPath) {
     try {
@@ -103,6 +144,11 @@ if (-not $KeepDocker) {
     }
 } else {
     Write-Host "[INFO] Keeping Backend Docker containers running (-KeepDocker)." -ForegroundColor Cyan
+}
+
+if ($ClearAuthData -and (Test-Path $emulatorDataDir)) {
+    Remove-Item -Path $emulatorDataDir -Recurse -Force -ErrorAction SilentlyContinue
+    Write-Host "[OK] Cleared saved Auth Emulator data (.run\emulator-data)." -ForegroundColor Green
 }
 
 if (Test-Path $pidsPath) {

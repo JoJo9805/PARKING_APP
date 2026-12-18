@@ -6,4 +6,4 @@ COPY tsconfig.json ./
 RUN npm ci
 RUN npm run build
 USER node
-CMD ["node", "dist/services/parking-service/main.js"]
+CMD ["node", "dist/services/parking-service/src/main.js"]

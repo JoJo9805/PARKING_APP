@@ -13,6 +13,7 @@ import com.iotparking.app.core.domain.model.VehicleType
 import com.iotparking.app.core.location.LocationService
 import com.iotparking.app.core.location.UserLocation
 import com.iotparking.app.core.network.NetworkMonitor
+import com.iotparking.app.core.notification.OngoingSessionNotifier
 import dagger.hilt.android.lifecycle.HiltViewModel
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -63,7 +64,8 @@ class HomeViewModel @Inject constructor(
     private val sessionRepository: SessionRepository,
     private val authRepository: AuthRepository,
     private val locationService: LocationService,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val ongoingSessionNotifier: OngoingSessionNotifier
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(HomeUiState())
@@ -101,6 +103,7 @@ class HomeViewModel @Inject constructor(
             .distinctUntilChanged()
 
         viewModelScope.launch {
+            var lastResKey: Pair<String?, Any?>? = null
             uidFlow
                 .flatMapLatest { uid ->
                     if (uid == null) flowOf(null)
@@ -108,9 +111,15 @@ class HomeViewModel @Inject constructor(
                 }
                 .collect { res ->
                     _uiState.update { it.copy(activeReservation = res) }
+                    val key = res?.id to res?.status
+                    if (key != lastResKey) {
+                        lastResKey = key
+                        ongoingSessionNotifier.reconcile()
+                    }
                 }
         }
         viewModelScope.launch {
+            var lastSessionKey: List<Any?>? = null
             uidFlow
                 .flatMapLatest { uid ->
                     if (uid == null) flowOf(null)
@@ -118,6 +127,18 @@ class HomeViewModel @Inject constructor(
                 }
                 .collect { session ->
                     _uiState.update { it.copy(activeSession = session) }
+                    val key = listOf(
+                        session?.id,
+                        session?.status,
+                        session?.waitingAtExitGate,
+                        session?.waitingAtExitGateAt,
+                        session?.exitRequested,
+                        session?.exitRequestExpiresAt
+                    )
+                    if (key != lastSessionKey) {
+                        lastSessionKey = key
+                        ongoingSessionNotifier.reconcile()
+                    }
                 }
         }
     }

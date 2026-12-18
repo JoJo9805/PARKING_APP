@@ -33,7 +33,7 @@ flowchart TB
     end
 
     subgraph Backend["Backend Microservices (Docker Compose)"]
-        GW["api-gateway (:8080)<br/>CORS, Rate Limit, Auth, Proxy"]
+        GW["api-gateway (:8080)<br/>CORS, Auth, Proxy"]
         PS["parking-service (:8081)<br/>Nghiệp vụ đỗ xe &amp; Cron bảo trì"]
         NS["notification-service (:8082)<br/>Consumer &amp; FCM Dispatcher"]
         PDB[("parking-db<br/>PostgreSQL 16")]
@@ -64,7 +64,7 @@ flowchart TB
 | :--- | :--- |
 | `../backend/` | Backend Microservices chính (Fastify 5, PostgreSQL 16, RabbitMQ 4.1, Docker Compose) |
 | `../backend/src/common/` | Thư viện dùng chung: kết nối PostgreSQL, migration, advisory lock, Firebase Admin, HTTP hooks, Outbox, Audit |
-| `../backend/src/services/api-gateway/` | Cổng vào duy nhất `:8080`, xử lý CORS, Rate Limit, xác thực JWT/Internal Token và Reverse Proxy |
+| `../backend/src/services/api-gateway/` | Cổng vào duy nhất `:8080`, xử lý CORS, xác thực JWT/Internal Token và Reverse Proxy |
 | `../backend/src/services/parking-service/` | Service nghiệp vụ lõi `:8081` (bãi đỗ, đặt chỗ, phiên đỗ, ví, cổng vào/ra, thiết bị, worker bảo trì) |
 | `../backend/src/services/notification-service/` | Service thông báo `:8082` (lưu device token, inbox thông báo, tiêu thụ RabbitMQ và gửi FCM) |
 | `../functions/` | Backend Cloud Functions v2 (TypeScript) dùng Firestore, FCM và scripts quản trị (`seed`, `setAdminClaim`) |
@@ -96,7 +96,6 @@ API Gateway là cổng tiếp nhận duy nhất ra bên ngoài (`127.0.0.1:8080`
 - **Giới hạn & Bảo vệ HTTP:**
   - `bodyLimit: 10 * 1024` (10 KB) tránh payload quá lớn.
   - `@fastify/cors`: Chỉ cho phép `PUBLIC_ORIGIN` (mặc định `http://localhost:3000`), cho phép header `Authorization`, `Content-Type`, `Idempotency-Key`, `X-Correlation-ID` và expose `X-Correlation-ID`.
-  - `@fastify/rate-limit`: Giới hạn **120 request / phút** theo key `request.principal?.uid || request.ip`.
 - **Kiểm soát truy cập (`onRequest`):**
   - Các route `/health` và `/ready` không cần xác thực.
   - Các route `/internal/*` và `/api/v1/internal/*` yêu cầu đúng `x-internal-token`; nếu sai hoặc thiếu sẽ bị chặn ngay bằng `403 INTERNAL_ROUTE_BLOCKED`.
@@ -300,6 +299,7 @@ Mọi endpoint dưới tiền tố `/api/v1/*` đều yêu cầu header `Authori
 | `PUT` | `/api/v1/admin/lots/:lotId` | Cập nhật cấu hình bãi đỗ (`name`, `address`, `totalSlots`, giá block, thời gian giữ chỗ, `isLive`, tiện ích...). |
 | `PATCH` | `/api/v1/admin/lots/:lotId/device-state` | Đồng bộ trạng thái thiết bị (`online`, `barrierInOpen`, `barrierOutOpen`, `gateInState`, `gateOutState`, `simulator`) xuống cả `devices` và `lots`. |
 | `POST` | `/api/v1/admin/lots/:lotId/slots/:slotId/sensor` | Cập nhật trạng thái cảm biến vật lý `sensor_occupied` của một ô đỗ và tính lại `lots.available_slots`. |
+| `POST` | `/api/v1/admin/lots/:lotId/reset` | Reset toàn bộ ô đỗ của bãi về `available` (`sensor_occupied = false`), hủy đặt chỗ/đóng phiên đang active và đưa 2 barie về `IDLE`. |
 
 ---
 
@@ -330,7 +330,7 @@ sequenceDiagram
     participant FCM as "Firebase Cloud Messaging"
 
     User->>GW: "POST /api/v1/reservations (Bearer Token, Idempotency-Key)"
-    GW->>GW: "Verify Firebase ID Token & Rate Limit"
+    GW->>GW: "Verify Firebase ID Token"
     GW->>PS: "Proxy request"
     PS->>DB: "BEGIN + acquireAdvisoryLocks(user, plate)"
     PS->>DB: "Check idempotency_keys & active reservations/sessions"

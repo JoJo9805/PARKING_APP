@@ -115,4 +115,15 @@ export const adminApi = {
       apiJson("POST", { reason })
     );
   },
+
+  resetLot(lotId = "lot_live_01") {
+    return adminRequest<{
+      reset: boolean;
+      lotId: string;
+      resetSlots: number;
+      availableSlots: number;
+      cancelledReservations: number;
+      closedSessions: number;
+    }>(`/api/v1/admin/lots/${encodeURIComponent(lotId)}/reset`, apiJson("POST", {}));
+  },
 };

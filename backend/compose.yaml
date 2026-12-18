@@ -71,7 +71,7 @@ services:
       DATABASE_URL: postgres://parking:${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD}@parking-db:5432/parking
       RABBITMQ_URL: amqp://parking:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@rabbitmq:5672
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
-    command: ["node", "dist/services/parking-service/main.js"]
+    command: ["node", "dist/services/parking-service/src/main.js"]
 
   api-gateway:
     <<: *backend
@@ -88,7 +88,7 @@ services:
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
     ports:
       - "127.0.0.1:${API_PORT:-8080}:8080"
-    command: ["node", "dist/services/api-gateway/main.js"]
+    command: ["node", "dist/services/api-gateway/src/main.js"]
     depends_on:
       parking-service:
         condition: service_healthy
@@ -120,7 +120,7 @@ services:
       GOOGLE_APPLICATION_CREDENTIALS: /run/secrets/firebase-admin.json
       DATABASE_URL: postgres://notification:${NOTIFICATION_DB_PASSWORD:?Set NOTIFICATION_DB_PASSWORD}@notification-db:5432/notification
       RABBITMQ_URL: amqp://parking:${RABBITMQ_PASSWORD:?Set RABBITMQ_PASSWORD}@rabbitmq:5672
-    command: ["node", "dist/services/notification-service/main.js"]
+    command: ["node", "dist/services/notification-service/src/main.js"]
     depends_on:
       notification-db:
         condition: service_healthy

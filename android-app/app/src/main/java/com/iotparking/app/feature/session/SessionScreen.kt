@@ -24,7 +24,6 @@ import androidx.compose.material.icons.filled.ArrowForward
 import androidx.compose.material.icons.filled.AttachMoney
 import androidx.compose.material.icons.filled.CheckCircle
 import androidx.compose.material.icons.filled.DirectionsCar
-import androidx.compose.material.icons.filled.Image
 import androidx.compose.material.icons.filled.Timer
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Card
@@ -34,6 +33,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Scaffold
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
@@ -46,13 +46,12 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.graphics.compositeOver
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import coil.compose.AsyncImage
 import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.EmptyState
 import com.iotparking.app.core.designsystem.component.ErrorDialog
@@ -270,19 +269,18 @@ fun SessionScreen(
                 Spacer(modifier = Modifier.height(16.dp))
 
                 // Thẻ gửi yêu cầu ra khỏi bãi (Hiệu lực 5 phút hoặc tự mở ngay khi xe đang chờ ở Cổng RA)
-                Card(
+                val exitCardColor = when {
+                    uiState.isExitRequestActive -> SuccessGreen.copy(alpha = 0.12f)
+                        .compositeOver(MaterialTheme.colorScheme.surface)
+                    uiState.isWaitingAtExitGate -> WarningAmber.copy(alpha = 0.14f)
+                        .compositeOver(MaterialTheme.colorScheme.surface)
+                    else -> MaterialTheme.colorScheme.surface
+                }
+                Surface(
                     modifier = Modifier.fillMaxWidth(),
                     shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(
-                        containerColor = when {
-                            uiState.isExitRequestActive -> SuccessGreen.copy(alpha = 0.12f)
-                            uiState.isWaitingAtExitGate -> WarningAmber.copy(alpha = 0.14f)
-                            else -> MaterialTheme.colorScheme.surface
-                        }
-                    ),
-                    elevation = CardDefaults.cardElevation(
-                        defaultElevation = if (uiState.isExitRequestActive || uiState.isWaitingAtExitGate) 0.dp else 2.dp
-                    )
+                    color = exitCardColor,
+                    shadowElevation = if (uiState.isExitRequestActive || uiState.isWaitingAtExitGate) 0.dp else 2.dp
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         if (uiState.isExitRequestActive) {
@@ -414,77 +412,6 @@ fun SessionScreen(
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                             }
-                        }
-                    }
-                }
-
-                Spacer(modifier = Modifier.height(16.dp))
-
-                // Thời lượng đỗ dự kiến & Gia hạn
-                Card(
-                    modifier = Modifier.fillMaxWidth(),
-                    shape = RoundedCornerShape(16.dp),
-                    colors = CardDefaults.cardColors(containerColor = MaterialTheme.colorScheme.surface)
-                ) {
-                    Column(modifier = Modifier.padding(16.dp)) {
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.SpaceBetween,
-                            verticalAlignment = Alignment.CenterVertically
-                        ) {
-                            Text(
-                                text = "Thời lượng đỗ dự kiến",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                            )
-                            uiState.plannedRemainingMinutes?.let { rem ->
-                                Text(
-                                    text = "Còn $rem phút",
-                                    style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                            }
-                        }
-                        Spacer(modifier = Modifier.height(12.dp))
-                        Row(
-                            modifier = Modifier.fillMaxWidth(),
-                            horizontalArrangement = Arrangement.spacedBy(12.dp)
-                        ) {
-                            ParkingSecondaryButton(
-                                text = "+30 phút",
-                                onClick = { viewModel.extendPlannedDuration(30) },
-                                modifier = Modifier.weight(1f)
-                            )
-                            ParkingSecondaryButton(
-                                text = "+1 giờ",
-                                onClick = { viewModel.extendPlannedDuration(60) },
-                                modifier = Modifier.weight(1f)
-                            )
-                        }
-                    }
-                }
-
-                // Entry photo preview
-                if (session.entryImageUrl != null) {
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Card(
-                        modifier = Modifier.fillMaxWidth(),
-                        shape = RoundedCornerShape(16.dp)
-                    ) {
-                        Column(modifier = Modifier.padding(16.dp)) {
-                            Text(
-                                text = "Ảnh chụp lúc xe vào",
-                                style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
-                            )
-                            Spacer(modifier = Modifier.height(8.dp))
-                            AsyncImage(
-                                model = session.entryImageUrl,
-                                contentDescription = "Ảnh vào cổng",
-                                contentScale = ContentScale.Crop,
-                                modifier = Modifier
-                                    .fillMaxWidth()
-                                    .height(180.dp)
-                                    .clip(RoundedCornerShape(8.dp))
-                            )
                         }
                     }
                 }

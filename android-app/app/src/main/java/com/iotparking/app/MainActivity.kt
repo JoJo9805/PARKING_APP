@@ -1,5 +1,6 @@
 package com.iotparking.app
 
+import android.content.Intent
 import android.os.Bundle
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
@@ -19,6 +20,7 @@ import com.iotparking.app.core.designsystem.theme.ParkingAppTheme
 import com.iotparking.app.core.notification.OngoingSessionNotifier
 import com.iotparking.app.navigation.AppNavHost
 import dagger.hilt.android.AndroidEntryPoint
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.launch
 import javax.inject.Inject
 
@@ -34,10 +36,22 @@ class MainActivity : AppCompatActivity() {
     @Inject
     lateinit var ongoingSessionNotifier: OngoingSessionNotifier
 
+    private val pendingSessionId = MutableStateFlow<String?>(null)
+
+    private fun handleNavigationIntent(intent: Intent?) {
+        if (intent?.getStringExtra("navigate_to") == "active_session") {
+            val sessionId = intent.getStringExtra("session_id")?.takeIf { it.isNotBlank() }
+            if (sessionId != null) {
+                pendingSessionId.value = sessionId
+            }
+        }
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
         super.onCreate(savedInstanceState)
         enableEdgeToEdge()
+        handleNavigationIntent(intent)
 
         // Đồng bộ thời gian với server khi khởi động app
         lifecycleScope.launch {
@@ -51,6 +65,7 @@ class MainActivity : AppCompatActivity() {
 
         setContent {
             val themeMode by preferencesDataStore.themeMode.collectAsState(initial = "SYSTEM")
+            val pendingTargetSessionId by pendingSessionId.collectAsState()
             val isDarkTheme = when (themeMode) {
                 "DARK" -> true
                 "LIGHT" -> false
@@ -62,10 +77,19 @@ class MainActivity : AppCompatActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    AppNavHost()
+                    AppNavHost(
+                        pendingSessionId = pendingTargetSessionId,
+                        onPendingSessionConsumed = { pendingSessionId.value = null }
+                    )
                 }
             }
         }
+    }
+
+    override fun onNewIntent(intent: Intent) {
+        super.onNewIntent(intent)
+        setIntent(intent)
+        handleNavigationIntent(intent)
     }
 
     override fun onResume() {

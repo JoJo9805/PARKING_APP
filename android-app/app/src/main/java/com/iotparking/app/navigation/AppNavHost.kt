@@ -3,6 +3,7 @@ package com.iotparking.app.navigation
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.Scaffold
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
@@ -11,6 +12,7 @@ import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
 import androidx.navigation.compose.composable
+import androidx.navigation.compose.currentBackStackEntryAsState
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.navArgument
 import com.iotparking.app.feature.auth.AuthViewModel
@@ -33,7 +35,6 @@ import com.iotparking.app.feature.onboarding.SplashScreen
 import com.iotparking.app.feature.reservation.ActiveReservationScreen
 import com.iotparking.app.feature.reservation.ReservationConfirmScreen
 import com.iotparking.app.feature.reservation.ReservationViewModel
-import com.iotparking.app.feature.reservation.SlotSelectionScreen
 import com.iotparking.app.feature.session.SessionScreen
 import com.iotparking.app.feature.session.SessionViewModel
 import com.iotparking.app.feature.settings.ChangePasswordScreen
@@ -48,8 +49,31 @@ import com.iotparking.app.feature.wallet.WalletViewModel
 
 @Composable
 fun AppNavHost(
-    navController: NavHostController = rememberNavController()
+    navController: NavHostController = rememberNavController(),
+    pendingSessionId: String? = null,
+    onPendingSessionConsumed: () -> Unit = {}
 ) {
+    val backStackEntry by navController.currentBackStackEntryAsState()
+    val currentRoute = backStackEntry?.destination?.route
+
+    LaunchedEffect(pendingSessionId, currentRoute) {
+        val targetId = pendingSessionId
+        val authOrSplashRoutes = setOf(
+            null,
+            Route.Splash.route,
+            Route.Onboarding.route,
+            Route.Login.route,
+            Route.Register.route,
+            Route.ForgotPassword.route
+        )
+        if (!targetId.isNullOrBlank() && currentRoute !in authOrSplashRoutes) {
+            navController.navigate(Route.ActiveSession.createRoute(targetId)) {
+                launchSingleTop = true
+            }
+            onPendingSessionConsumed()
+        }
+    }
+
     Scaffold(
         containerColor = androidx.compose.material3.MaterialTheme.colorScheme.background,
         bottomBar = { BottomNavBar(navController = navController) }
@@ -207,22 +231,8 @@ fun AppNavHost(
                 LotDetailScreen(
                     viewModel = lotDetailViewModel,
                     onNavigateBack = { navController.popBackStack() },
-                    onNavigateToSlotSelection = { lotId ->
-                        navController.navigate(Route.SlotSelection.createRoute(lotId))
-                    }
-                )
-            }
-
-            composable(
-                route = Route.SlotSelection.route,
-                arguments = listOf(navArgument("lotId") { type = NavType.StringType })
-            ) {
-                val resViewModel: ReservationViewModel = hiltViewModel()
-                SlotSelectionScreen(
-                    viewModel = resViewModel,
-                    onNavigateBack = { navController.popBackStack() },
-                    onNavigateToConfirm = { lotId, slotId ->
-                        navController.navigate(Route.ReservationConfirm.createRoute(lotId, slotId))
+                    onNavigateToReserve = { lotId ->
+                        navController.navigate(Route.ReservationConfirm.createRoute(lotId, "auto"))
                     }
                 )
             }

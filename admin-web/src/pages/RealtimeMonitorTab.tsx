@@ -1,14 +1,38 @@
-import React from "react";
+import React, { useState } from "react";
+import { RotateCcw } from "lucide-react";
 import { Lot, Slot, Transaction } from "../types";
+import { adminApi } from "../api/adminApi";
+import { ConfirmModal } from "../components/CommonModals";
 
 interface Props {
   lot: Lot | null;
   slots: Slot[];
   transactions: Transaction[];
   isLoading: boolean;
+  onSuccess?: (msg: string) => void;
+  onError?: (msg: string) => void;
+  onAfterReset?: () => Promise<unknown> | void;
 }
 
-export function RealtimeMonitorTab({ lot, slots }: Props) {
+export function RealtimeMonitorTab({ lot, slots, onSuccess, onError, onAfterReset }: Props) {
+  const [confirmResetOpen, setConfirmResetOpen] = useState(false);
+  const [isResetting, setIsResetting] = useState(false);
+
+  const handleResetLot = async () => {
+    setIsResetting(true);
+    try {
+      const res = await adminApi.resetLot(lot?.id || "lot_live_01");
+      await onAfterReset?.();
+      setConfirmResetOpen(false);
+      onSuccess?.(
+        `Đã reset ${res.resetSlots} ô đỗ về trống (đóng ${res.closedSessions} phiên, hủy ${res.cancelledReservations} đặt chỗ).`
+      );
+    } catch (err: any) {
+      onError?.(err.message || "Lỗi khi reset bãi đỗ.");
+    } finally {
+      setIsResetting(false);
+    }
+  };
   // Thống kê 4 ô (ưu tiên trạng thái cảm biến có vật thể -> Đang đỗ)
   const occupiedCount = slots.filter((s) => s.status === "occupied" || s.sensorOccupied).length;
   const reservedCount = slots.filter((s) => !s.sensorOccupied && s.status === "reserved").length;
@@ -72,7 +96,7 @@ export function RealtimeMonitorTab({ lot, slots }: Props) {
             </p>
           </div>
 
-          <div className="flex items-center space-x-4 text-xs font-medium">
+          <div className="flex flex-wrap items-center gap-4 text-xs font-medium">
             <span className="flex items-center">
               <span className="w-3 h-3 bg-emerald-500 rounded mr-1.5 shadow-sm"></span> Trống (Available)
             </span>
@@ -82,6 +106,15 @@ export function RealtimeMonitorTab({ lot, slots }: Props) {
             <span className="flex items-center">
               <span className="w-3 h-3 bg-amber-500 rounded mr-1.5 shadow-sm"></span> Đã giữ chỗ (Reserved)
             </span>
+            <button
+              type="button"
+              onClick={() => setConfirmResetOpen(true)}
+              disabled={isResetting}
+              className="inline-flex items-center space-x-1.5 px-3 py-1.5 rounded-xl bg-rose-50 hover:bg-rose-100 border border-rose-200 text-rose-700 font-bold transition disabled:opacity-50"
+            >
+              <RotateCcw className={`w-3.5 h-3.5 ${isResetting ? "animate-spin" : ""}`} />
+              <span>Reset tất cả ô về trống</span>
+            </button>
           </div>
         </div>
 
@@ -153,6 +186,18 @@ export function RealtimeMonitorTab({ lot, slots }: Props) {
           })}
         </div>
       </div>
+
+      <ConfirmModal
+        isOpen={confirmResetOpen}
+        title="Reset toàn bộ bãi đỗ về trống?"
+        message="Thao tác này sẽ đưa tất cả các ô về trạng thái trống (available), tắt cảm biến ô đỗ, đóng các phiên đỗ/đặt chỗ đang hoạt động và đóng 2 barie."
+        confirmText="Reset Tất Cả Ô Trống"
+        cancelText="Hủy"
+        isDestructive
+        isLoading={isResetting}
+        onConfirm={handleResetLot}
+        onClose={() => setConfirmResetOpen(false)}
+      />
     </div>
   );
 }

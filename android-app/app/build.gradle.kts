@@ -1,5 +1,3 @@
-import java.util.Properties
-
 plugins {
     alias(libs.plugins.android.application)
     alias(libs.plugins.kotlin.android)
@@ -27,17 +25,6 @@ android {
             useSupportLibrary = true
         }
 
-        // Đọc Google Maps API key từ local.properties
-        val localProps = Properties().apply {
-            val localPropsFile = rootProject.file("local.properties")
-            if (localPropsFile.exists()) {
-                localPropsFile.inputStream().use { load(it) }
-            }
-        }
-        val mapsApiKey: String = localProps.getProperty("MAPS_API_KEY")
-            ?: (project.findProperty("MAPS_API_KEY") as? String)
-            ?: ""
-        manifestPlaceholders["MAPS_API_KEY"] = mapsApiKey
         val parkingApiBaseUrl = (project.findProperty("PARKING_API_BASE_URL") as? String)
             ?: "http://10.0.2.2:8080"
         buildConfigField("String", "PARKING_API_BASE_URL", "\"$parkingApiBaseUrl\"")
@@ -138,9 +125,8 @@ dependencies {
     implementation(libs.firebase.messaging.ktx)
     implementation(libs.firebase.analytics.ktx)
 
-    // Google Maps
-    implementation(libs.maps.compose)
-    implementation(libs.play.services.maps)
+    // Maps (OpenStreetMap) & Location
+    implementation(libs.osmdroid.android)
     implementation(libs.play.services.location)
 
     // Vico Charts

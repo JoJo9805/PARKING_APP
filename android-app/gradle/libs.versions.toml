@@ -29,9 +29,8 @@ hilt-navigation-compose = "1.2.0"
 firebase-bom = "33.7.0"
 google-services = "4.4.2"
 
-# Google Maps
-maps-compose = "6.2.1"
-play-services-maps = "19.0.0"
+# Maps & Location
+osmdroid = "6.1.20"
 play-services-location = "21.3.0"
 
 # Charts
@@ -109,9 +108,8 @@ firebase-auth-ktx = { group = "com.google.firebase", name = "firebase-auth-ktx" 
 firebase-messaging-ktx = { group = "com.google.firebase", name = "firebase-messaging-ktx" }
 firebase-analytics-ktx = { group = "com.google.firebase", name = "firebase-analytics-ktx" }
 
-# Google Maps
-maps-compose = { group = "com.google.maps.android", name = "maps-compose", version.ref = "maps-compose" }
-play-services-maps = { group = "com.google.android.gms", name = "play-services-maps", version.ref = "play-services-maps" }
+# Maps & Location
+osmdroid-android = { group = "org.osmdroid", name = "osmdroid-android", version.ref = "osmdroid" }
 play-services-location = { group = "com.google.android.gms", name = "play-services-location", version.ref = "play-services-location" }
 
 # Vico Charts

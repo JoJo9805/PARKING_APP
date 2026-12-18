@@ -32,27 +32,34 @@ import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberBottomSheetScaffoldState
 import androidx.compose.material3.rememberStandardBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.viewinterop.AndroidView
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.LifecycleEventObserver
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import com.google.android.gms.maps.CameraUpdateFactory
-import com.google.android.gms.maps.model.CameraPosition
-import com.google.android.gms.maps.model.LatLng
-import com.google.maps.android.compose.GoogleMap
-import com.google.maps.android.compose.MapUiSettings
-import com.google.maps.android.compose.Marker
-import com.google.maps.android.compose.MarkerState
-import com.google.maps.android.compose.rememberCameraPositionState
 import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.ActiveBanner
 import com.iotparking.app.core.designsystem.component.EmptyState
 import com.iotparking.app.core.designsystem.component.OfflineBanner
 import com.iotparking.app.core.domain.model.Lot
 import kotlinx.coroutines.launch
+import org.osmdroid.tileprovider.tilesource.XYTileSource
+import org.osmdroid.util.GeoPoint
+import org.osmdroid.views.CustomZoomButtonsController
+import org.osmdroid.views.MapView
+import org.osmdroid.views.overlay.Marker
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -63,15 +70,111 @@ fun HomeScreen(
     onNavigateToActiveSession: (String) -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val lifecycleOwner = LocalLifecycleOwner.current
 
-    // Default to Ho Chi Minh City or user's location
-    val defaultLocation = LatLng(10.7769, 106.7009)
-    val mapCenter = if (uiState.userLocation != null) {
-        LatLng(uiState.userLocation!!.latitude, uiState.userLocation!!.longitude)
-    } else defaultLocation
+    // Tọa độ mặc định tại Hà Nội (khu vực Đại Cồ Việt) hoặc vị trí người dùng
+    val defaultLocation = GeoPoint(21.005, 105.843)
+    val initialCenter = uiState.userLocation?.let {
+        GeoPoint(it.latitude, it.longitude)
+    } ?: defaultLocation
 
-    val cameraPositionState = rememberCameraPositionState {
-        position = CameraPosition.fromLatLngZoom(mapCenter, 14f)
+    val osmDeTileSource = remember {
+        XYTileSource(
+            "OpenStreetMapDE",
+            0,
+            19,
+            256,
+            ".png",
+            arrayOf("https://tile.openstreetmap.de/"),
+            "© OpenStreetMap contributors"
+        )
+    }
+
+    val mapView = remember {
+        MapView(context).apply {
+            setTileSource(osmDeTileSource)
+            isTilesScaledToDpi = true
+            setMultiTouchControls(true)
+            zoomController.setVisibility(CustomZoomButtonsController.Visibility.NEVER)
+            minZoomLevel = 4.0
+            maxZoomLevel = 19.0
+            controller.setZoom(15.0)
+            controller.setCenter(initialCenter)
+        }
+    }
+
+    var hasCenteredOnFirstLot by remember { mutableStateOf(false) }
+    var centerOnNextUserLocation by remember { mutableStateOf(false) }
+
+    DisposableEffect(lifecycleOwner, mapView) {
+        val observer = LifecycleEventObserver { _, event ->
+            when (event) {
+                Lifecycle.Event.ON_RESUME -> mapView.onResume()
+                Lifecycle.Event.ON_PAUSE -> mapView.onPause()
+                else -> Unit
+            }
+        }
+        lifecycleOwner.lifecycle.addObserver(observer)
+        onDispose {
+            lifecycleOwner.lifecycle.removeObserver(observer)
+            mapView.onDetach()
+        }
+    }
+
+    LaunchedEffect(uiState.filteredLots) {
+        if (!hasCenteredOnFirstLot) {
+            val firstValid = uiState.filteredLots.firstOrNull {
+                it.latitude != 0.0 || it.longitude != 0.0
+            }
+            if (firstValid != null) {
+                hasCenteredOnFirstLot = true
+                mapView.controller.animateTo(
+                    GeoPoint(firstValid.latitude, firstValid.longitude),
+                    15.0,
+                    400L
+                )
+            }
+        }
+    }
+
+    LaunchedEffect(uiState.userLocation) {
+        val loc = uiState.userLocation
+        if (centerOnNextUserLocation && loc != null) {
+            centerOnNextUserLocation = false
+            mapView.controller.animateTo(GeoPoint(loc.latitude, loc.longitude), 15.5, 500L)
+        }
+    }
+
+    LaunchedEffect(uiState.filteredLots, uiState.userLocation) {
+        mapView.overlays.removeAll { it is Marker }
+        uiState.filteredLots
+            .filter { it.latitude != 0.0 || it.longitude != 0.0 }
+            .forEach { lot ->
+                val marker = Marker(mapView).apply {
+                    position = GeoPoint(lot.latitude, lot.longitude)
+                    title = lot.name
+                    snippet = "Còn ${lot.availableSlots}/${lot.totalSlots} chỗ • ${lot.pricePerBlock}đ/${lot.blockMinutes}p"
+                    setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+                    setOnMarkerClickListener { clickedMarker, map ->
+                        viewModel.onLotSelected(lot)
+                        map.controller.animateTo(clickedMarker.position)
+                        clickedMarker.showInfoWindow()
+                        true
+                    }
+                }
+                mapView.overlays.add(marker)
+            }
+
+        uiState.userLocation?.let { loc ->
+            val userMarker = Marker(mapView).apply {
+                position = GeoPoint(loc.latitude, loc.longitude)
+                title = "Vị trí của tôi"
+                setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
+            }
+            mapView.overlays.add(userMarker)
+        }
+        mapView.invalidate()
     }
 
     val sheetState = rememberStandardBottomSheetState(
@@ -157,27 +260,11 @@ fun HomeScreen(
         }
     ) {
         Box(modifier = Modifier.fillMaxSize()) {
-            // Google Map View
-            GoogleMap(
-                modifier = Modifier.fillMaxSize(),
-                cameraPositionState = cameraPositionState,
-                uiSettings = MapUiSettings(
-                    myLocationButtonEnabled = false,
-                    zoomControlsEnabled = false
-                )
-            ) {
-                uiState.filteredLots.forEach { lot ->
-                    Marker(
-                        state = MarkerState(position = LatLng(lot.latitude, lot.longitude)),
-                        title = lot.name,
-                        snippet = "Còn ${lot.availableSlots}/${lot.totalSlots} chỗ • ${lot.pricePerBlock}đ/${lot.blockMinutes}p",
-                        onClick = {
-                            viewModel.onLotSelected(lot)
-                            false
-                        }
-                    )
-                }
-            }
+            // OpenStreetMap View
+            AndroidView(
+                factory = { mapView },
+                modifier = Modifier.fillMaxSize()
+            )
 
             // Top Overlay: OfflineBanner, ActiveBanner, Search Bar
             Column(
@@ -238,7 +325,15 @@ fun HomeScreen(
 
             // My Location FAB
             FloatingActionButton(
-                onClick = { viewModel.fetchLocation() },
+                onClick = {
+                    centerOnNextUserLocation = true
+                    viewModel.fetchLocation()
+                    val target = uiState.userLocation?.let { GeoPoint(it.latitude, it.longitude) }
+                        ?: uiState.filteredLots.firstOrNull { it.latitude != 0.0 || it.longitude != 0.0 }
+                            ?.let { GeoPoint(it.latitude, it.longitude) }
+                        ?: defaultLocation
+                    mapView.controller.animateTo(target, 15.5, 500L)
+                },
                 modifier = Modifier
                     .align(Alignment.BottomEnd)
                     .padding(end = 16.dp, bottom = 240.dp),
@@ -258,14 +353,15 @@ fun HomeScreen(
                                 sheetState.expand()
                             } catch (_: Exception) {
                             }
-                            val firstLot = viewModel.uiState.value.filteredLots.firstOrNull()
+                            val firstLot = viewModel.uiState.value.filteredLots.firstOrNull {
+                                it.latitude != 0.0 || it.longitude != 0.0
+                            }
                             if (firstLot != null) {
                                 try {
-                                    cameraPositionState.animate(
-                                        CameraUpdateFactory.newLatLngZoom(
-                                            LatLng(firstLot.latitude, firstLot.longitude),
-                                            14f
-                                        )
+                                    mapView.controller.animateTo(
+                                        GeoPoint(firstLot.latitude, firstLot.longitude),
+                                        15.0,
+                                        500L
                                     )
                                 } catch (_: Exception) {
                                 }

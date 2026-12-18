@@ -5,6 +5,8 @@ import androidx.hilt.work.HiltWorkerFactory
 import androidx.work.Configuration
 import com.iotparking.app.core.notification.NotificationChannels
 import dagger.hilt.android.HiltAndroidApp
+import org.osmdroid.config.Configuration as OsmConfiguration
+import java.io.File
 import javax.inject.Inject
 
 /**
@@ -24,6 +26,13 @@ class ParkingApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        // Khởi tạo cấu hình OpenStreetMap (osmdroid) dùng cacheDir nội bộ
+        val osmConfig = OsmConfiguration.getInstance()
+        osmConfig.userAgentValue = packageName
+        val osmBase = File(cacheDir, "osmdroid")
+        osmConfig.osmdroidBasePath = osmBase
+        osmConfig.osmdroidTileCache = File(osmBase, "tiles")
+
         // Khởi tạo các notification channel
         NotificationChannels.createAll(this)
     }

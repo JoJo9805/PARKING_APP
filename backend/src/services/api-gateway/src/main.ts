@@ -1,6 +1,5 @@
 import cors from "@fastify/cors";
 import proxy from "@fastify/http-proxy";
-import rateLimit from "@fastify/rate-limit";
 import Fastify from "fastify";
 import {
   HttpError,
@@ -20,12 +19,6 @@ await app.register(cors, {
   methods: ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
   allowedHeaders: ["Authorization", "Content-Type", "Idempotency-Key", "X-Correlation-ID"],
   exposedHeaders: ["X-Correlation-ID"],
-});
-await app.register(rateLimit, {
-  hook: "preHandler",
-  max: 120,
-  timeWindow: "1 minute",
-  keyGenerator: request => request.principal?.uid || request.ip,
 });
 
 registerHealthRoutes(app);

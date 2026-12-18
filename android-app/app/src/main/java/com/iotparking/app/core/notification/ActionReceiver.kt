@@ -40,6 +40,8 @@ class ActionReceiver : BroadcastReceiver() {
         const val ACTION_EXTEND_SESSION_30 = "com.iotparking.app.ACTION_EXTEND_SESSION_30"
         const val ACTION_EXTEND_SESSION_60 = "com.iotparking.app.ACTION_EXTEND_SESSION_60"
         const val ACTION_DISMISS_ONGOING = "com.iotparking.app.ACTION_DISMISS_ONGOING"
+        const val ACTION_CONFIRM_EXIT = "com.iotparking.app.ACTION_CONFIRM_EXIT"
+        const val ACTION_CANCEL_EXIT = "com.iotparking.app.ACTION_CANCEL_EXIT"
 
         const val EXTRA_RESERVATION_ID = "reservation_id"
         const val EXTRA_SESSION_ID = "session_id"
@@ -84,6 +86,42 @@ class ActionReceiver : BroadcastReceiver() {
                         prefs[OngoingSessionNotifier.KEY_DISMISSED_SESSION] = sessionId
                     }
                 }
+            }
+
+            ACTION_CONFIRM_EXIT -> {
+                val sessionId = intent.getStringExtra(EXTRA_SESSION_ID) ?: return
+                val inputData = Data.Builder()
+                    .putString(ConfirmExitWorker.KEY_SESSION_ID, sessionId)
+                    .build()
+
+                val request = OneTimeWorkRequestBuilder<ConfirmExitWorker>()
+                    .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    .setInputData(inputData)
+                    .build()
+
+                workManager.enqueueUniqueWork(
+                    "confirm_exit_$sessionId",
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
+            }
+
+            ACTION_CANCEL_EXIT -> {
+                val sessionId = intent.getStringExtra(EXTRA_SESSION_ID) ?: return
+                val inputData = Data.Builder()
+                    .putString(CancelExitWorker.KEY_SESSION_ID, sessionId)
+                    .build()
+
+                val request = OneTimeWorkRequestBuilder<CancelExitWorker>()
+                    .setExpedited(OutOfQuotaPolicy.RUN_AS_NON_EXPEDITED_WORK_REQUEST)
+                    .setInputData(inputData)
+                    .build()
+
+                workManager.enqueueUniqueWork(
+                    "cancel_exit_$sessionId",
+                    ExistingWorkPolicy.REPLACE,
+                    request
+                )
             }
         }
     }
