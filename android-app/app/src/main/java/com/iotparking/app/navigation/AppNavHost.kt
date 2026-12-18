@@ -184,7 +184,12 @@ fun AppNavHost(
                 val sessionViewModel: SessionViewModel = hiltViewModel()
                 SessionScreen(
                     viewModel = sessionViewModel,
-                    onNavigateBack = { navController.navigate(Route.Explore.route) }
+                    onNavigateBack = { navController.navigate(Route.Explore.route) },
+                    onNavigateToInvoice = { completedSessionId ->
+                        navController.navigate(Route.InvoiceDetail.createRoute(completedSessionId)) {
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
 
@@ -265,7 +270,13 @@ fun AppNavHost(
                 val resViewModel: ReservationViewModel = hiltViewModel()
                 ActiveReservationScreen(
                     viewModel = resViewModel,
-                    onNavigateBack = { navController.popBackStack() }
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToActiveSession = { sessionId ->
+                        navController.navigate(Route.ActiveSession.createRoute(sessionId)) {
+                            popUpTo(Route.ActiveReservation.route) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
 
@@ -276,7 +287,13 @@ fun AppNavHost(
                 val sessionViewModel: SessionViewModel = hiltViewModel()
                 SessionScreen(
                     viewModel = sessionViewModel,
-                    onNavigateBack = { navController.popBackStack() }
+                    onNavigateBack = { navController.popBackStack() },
+                    onNavigateToInvoice = { completedSessionId ->
+                        navController.navigate(Route.InvoiceDetail.createRoute(completedSessionId)) {
+                            popUpTo(Route.ActiveSession.route) { inclusive = true }
+                            launchSingleTop = true
+                        }
+                    }
                 )
             }
 

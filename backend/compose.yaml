@@ -87,7 +87,7 @@ services:
       PUBLIC_ORIGIN: ${PUBLIC_ORIGIN:-http://localhost:3000}
       INTERNAL_TOKEN: ${INTERNAL_TOKEN:-}
     ports:
-      - "127.0.0.1:${API_PORT:-8080}:8080"
+      - "0.0.0.0:${API_PORT:-8080}:8080"
     command: ["node", "dist/services/api-gateway/src/main.js"]
     depends_on:
       parking-service:

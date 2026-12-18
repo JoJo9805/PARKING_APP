@@ -56,6 +56,7 @@ import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.designsystem.component.ParkingSecondaryButton
 import com.iotparking.app.core.designsystem.theme.SuccessGreen
 import com.iotparking.app.core.designsystem.theme.WarningAmber
+import com.iotparking.app.core.i18n.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -176,7 +177,11 @@ fun LotDetailScreen(
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = if (lot.deviceOnline) "Trạm Online" else "Trạm Offline",
+                                    text = if (lot.deviceOnline) {
+                                        tr("Trạm Online", "Station Online")
+                                    } else {
+                                        tr("Trạm Offline", "Station Offline")
+                                    },
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = if (lot.deviceOnline) SuccessGreen else Color.Gray
                                 )
@@ -200,7 +205,7 @@ fun LotDetailScreen(
                         ) {
                             Column {
                                 Text(
-                                    text = "Giá đỗ xe",
+                                    text = tr("Giá đỗ xe", "Parking Fee"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -210,7 +215,7 @@ fun LotDetailScreen(
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "mỗi ${lot.blockMinutes} phút",
+                                    text = tr("mỗi ${lot.blockMinutes} phút", "per ${lot.blockMinutes} min"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -218,17 +223,17 @@ fun LotDetailScreen(
 
                             Column {
                                 Text(
-                                    text = "Đặt chỗ trước",
+                                    text = tr("Đặt chỗ trước", "Advance Hold"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
-                                    text = "Miễn phí",
+                                    text = tr("Miễn phí", "Free"),
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "Giữ ${lot.holdDurationMinutes} phút",
+                                    text = tr("Giữ ${lot.holdDurationMinutes} phút", "Held ${lot.holdDurationMinutes} min"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -236,17 +241,17 @@ fun LotDetailScreen(
 
                             Column {
                                 Text(
-                                    text = "Miễn phí đầu",
+                                    text = tr("Miễn phí đầu", "Grace Period"),
                                     style = MaterialTheme.typography.labelMedium,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
                                 Text(
-                                    text = "${lot.graceMinutes} phút",
+                                    text = tr("${lot.graceMinutes} phút", "${lot.graceMinutes} min"),
                                     style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.primary
                                 )
                                 Text(
-                                    text = "Grace period",
+                                    text = tr("Thời gian miễn phí", "Free grace window"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -270,7 +275,13 @@ fun LotDetailScreen(
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Star, contentDescription = null, tint = WarningAmber, modifier = Modifier.size(18.dp))
                             Spacer(modifier = Modifier.width(6.dp))
-                            Text(text = "${lot.rating} (${lot.ratingCount} đánh giá)", style = MaterialTheme.typography.bodyMedium)
+                            Text(
+                                text = tr(
+                                    "${lot.rating} (${lot.ratingCount} đánh giá)",
+                                    "${lot.rating} (${lot.ratingCount} reviews)"
+                                ),
+                                style = MaterialTheme.typography.bodyMedium
+                            )
                         }
                     }
 
@@ -278,7 +289,7 @@ fun LotDetailScreen(
 
                     // Thông tin chỗ trống & tiện ích
                     Text(
-                        text = "Tình trạng chỗ đỗ",
+                        text = tr("Tình trạng chỗ đỗ", "Availability"),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Spacer(modifier = Modifier.height(10.dp))
@@ -299,12 +310,15 @@ fun LotDetailScreen(
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
-                                    text = "Chỗ trống hiện tại",
+                                    text = tr("Chỗ trống hiện tại", "Available slots"),
                                     style = MaterialTheme.typography.bodyMedium,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
                                 Text(
-                                    text = "${uiState.liveAvailableSlots} / ${lot.totalSlots} chỗ trống",
+                                    text = tr(
+                                        "${uiState.liveAvailableSlots} / ${lot.totalSlots} chỗ trống",
+                                        "${uiState.liveAvailableSlots} / ${lot.totalSlots} available"
+                                    ),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = if (uiState.liveAvailableSlots > 0) SuccessGreen else MaterialTheme.colorScheme.error
                                 )
@@ -316,21 +330,24 @@ fun LotDetailScreen(
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(Icons.Default.Roofing, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Có mái che", style = MaterialTheme.typography.bodySmall)
+                                            Text(tr("Có mái che", "Covered"), style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                     if (lot.hasEv) {
                                         Row(verticalAlignment = Alignment.CenterVertically) {
                                             Icon(Icons.Default.ElectricCar, contentDescription = null, modifier = Modifier.size(16.dp))
                                             Spacer(modifier = Modifier.width(4.dp))
-                                            Text("Có sạc xe điện (EV)", style = MaterialTheme.typography.bodySmall)
+                                            Text(tr("Có sạc xe điện (EV)", "EV Charging"), style = MaterialTheme.typography.bodySmall)
                                         }
                                     }
                                 }
                             }
 
                             Text(
-                                text = "Hệ thống sẽ tự động xếp vị trí đỗ phù hợp khi bạn xác nhận đặt chỗ.",
+                                text = tr(
+                                    "Hệ thống sẽ tự động xếp vị trí đỗ phù hợp khi bạn xác nhận đặt chỗ.",
+                                    "The system automatically assigns a suitable spot when you confirm your reservation."
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -371,12 +388,12 @@ private fun SurfaceBottomBar(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 ParkingSecondaryButton(
-                    text = "Chỉ đường",
+                    text = tr("Chỉ đường", "Directions"),
                     onClick = onDirectionsClick,
                     modifier = Modifier.weight(1f)
                 )
                 ParkingPrimaryButton(
-                    text = "Đặt chỗ",
+                    text = tr("Đặt chỗ", "Reserve"),
                     onClick = onReserveClick,
                     enabled = canReserve,
                     modifier = Modifier.weight(1f)

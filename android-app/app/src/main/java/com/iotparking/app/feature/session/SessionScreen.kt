@@ -38,6 +38,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -47,6 +48,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.compositeOver
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -60,16 +62,32 @@ import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.designsystem.component.ParkingSecondaryButton
 import com.iotparking.app.core.designsystem.theme.SuccessGreen
 import com.iotparking.app.core.designsystem.theme.WarningAmber
+import com.iotparking.app.core.i18n.LocalAppLocale
+import com.iotparking.app.core.i18n.tr
+import com.iotparking.app.core.i18n.trLocale
+import com.iotparking.app.core.security.BiometricAuthHelper
+import com.iotparking.app.core.security.LocalBiometricEnabled
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SessionScreen(
     viewModel: SessionViewModel,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToInvoice: (String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val biometricEnabled = LocalBiometricEnabled.current
+    val locale = LocalAppLocale.current
     val session = uiState.session
     var showConfirmExitDialog by remember { mutableStateOf(false) }
+    var biometricError by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(uiState.completedSessionIdForInvoice) {
+        val completedId = uiState.completedSessionIdForInvoice ?: return@LaunchedEffect
+        viewModel.consumeCompletedSessionNavigation()
+        onNavigateToInvoice(completedId)
+    }
 
     Scaffold(
         topBar = {
@@ -85,14 +103,17 @@ fun SessionScreen(
     ) { paddingValues ->
         if (session == null) {
             EmptyState(
-                title = "Không có xe đang đỗ",
-                description = "Hiện tại bạn không có phiên đỗ xe nào đang hoạt động.",
+                title = tr("Không có xe đang đỗ", "No Active Parking Session"),
+                description = tr(
+                    "Hiện tại bạn không có phiên đỗ xe nào đang hoạt động.",
+                    "You currently have no active parking session."
+                ),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues),
                 action = {
                     ParkingPrimaryButton(
-                        text = "Quay lại",
+                        text = tr("Quay lại", "Go Back"),
                         onClick = onNavigateBack,
                         modifier = Modifier.width(160.dp)
                     )
@@ -117,43 +138,25 @@ fun SessionScreen(
                         modifier = Modifier
                             .fillMaxWidth()
                             .padding(16.dp),
-                        horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Default.DirectionsCar,
-                                contentDescription = null,
-                                tint = MaterialTheme.colorScheme.primary,
-                                modifier = Modifier.size(32.dp)
-                            )
-                            Spacer(modifier = Modifier.width(12.dp))
-                            Column {
-                                Text(
-                                    text = session.plateDisplay,
-                                    style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
-                                    color = MaterialTheme.colorScheme.primary
-                                )
-                                Text(
-                                    text = session.lotName,
-                                    style = MaterialTheme.typography.bodyMedium,
-                                    color = MaterialTheme.colorScheme.onPrimaryContainer
-                                )
-                            }
-                        }
-
-                        val slotId = session.actualSlotId?.takeIf { it.isNotBlank() }
-                            ?: session.assignedSlotId?.takeIf { it.isNotBlank() }
-                        Box(
-                            modifier = Modifier
-                                .clip(RoundedCornerShape(8.dp))
-                                .background(MaterialTheme.colorScheme.primary)
-                                .padding(horizontal = 14.dp, vertical = 6.dp)
-                        ) {
+                        Icon(
+                            imageVector = Icons.Default.DirectionsCar,
+                            contentDescription = null,
+                            tint = MaterialTheme.colorScheme.primary,
+                            modifier = Modifier.size(32.dp)
+                        )
+                        Spacer(modifier = Modifier.width(12.dp))
+                        Column(modifier = Modifier.weight(1f)) {
                             Text(
-                                text = if (slotId != null) "Ô $slotId" else "Tự do",
-                                style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
-                                color = Color.White
+                                text = session.plateDisplay,
+                                style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold),
+                                color = MaterialTheme.colorScheme.primary
+                            )
+                            Text(
+                                text = session.lotName,
+                                style = MaterialTheme.typography.bodyMedium,
+                                color = MaterialTheme.colorScheme.onPrimaryContainer
                             )
                         }
                     }
@@ -178,7 +181,7 @@ fun SessionScreen(
                             Icon(Icons.Default.AccessTime, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(6.dp))
                             Text(
-                                text = "THỜI GIAN ĐÃ ĐỖ",
+                                text = tr("THỜI GIAN ĐÃ ĐỖ", "PARKING DURATION"),
                                 style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -203,7 +206,8 @@ fun SessionScreen(
 
                         // Real-time temporary fee
                         val feeResult = uiState.feeResult
-                        val feeText = feeResult?.let { "${it.fee}đ" } ?: "Đang tính..."
+                        val calculatingText = tr("Đang tính...", "Calculating...")
+                        val feeText = feeResult?.let { "${it.fee}đ" } ?: calculatingText
 
                         Row(
                             modifier = Modifier
@@ -217,7 +221,7 @@ fun SessionScreen(
                             Row(verticalAlignment = Alignment.CenterVertically) {
                                 Icon(Icons.Default.AttachMoney, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                                 Spacer(modifier = Modifier.width(6.dp))
-                                Text(text = "Phí tạm tính:")
+                                Text(text = tr("Phí tạm tính:", "Estimated fee:"))
                             }
                             Text(
                                 text = feeText,
@@ -234,7 +238,7 @@ fun SessionScreen(
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
                                 Text(
-                                    text = "Đã khấu trừ cọc:",
+                                    text = tr("Đã khấu trừ cọc:", "Deposit applied:"),
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -251,7 +255,7 @@ fun SessionScreen(
                                     horizontalArrangement = Arrangement.SpaceBetween
                                 ) {
                                     Text(
-                                        text = "Hoàn cọc dư (dự kiến):",
+                                        text = tr("Hoàn cọc dư (dự kiến):", "Estimated deposit refund:"),
                                         style = MaterialTheme.typography.bodySmall,
                                         color = SuccessGreen
                                     )
@@ -301,26 +305,29 @@ fun SessionScreen(
                                     )
                                     Spacer(modifier = Modifier.width(8.dp))
                                     Text(
-                                        text = "Đã gửi yêu cầu ra bãi",
+                                        text = tr("Đã gửi yêu cầu ra bãi", "Exit request sent"),
                                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                         color = SuccessGreen
                                     )
                                 }
                                 Text(
-                                    text = "Còn $remFormatted",
+                                    text = tr("Còn $remFormatted", "$remFormatted left"),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = SuccessGreen
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Mời lái xe đến Cổng RA để camera quét biển số và mở barie tự động.",
+                                text = tr(
+                                    "Mời lái xe đến Cổng RA để camera quét biển số và mở barie tự động.",
+                                    "Please drive to the Exit Gate for license plate scanning and automatic barrier opening."
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             ParkingSecondaryButton(
-                                text = "Hủy yêu cầu ra",
+                                text = tr("Hủy yêu cầu ra", "Cancel exit request"),
                                 onClick = { viewModel.cancelExitRequest() },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -333,20 +340,23 @@ fun SessionScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Xe đang chờ tại Cổng RA!",
+                                    text = tr("Xe đang chờ tại Cổng RA!", "Vehicle waiting at Exit Gate!"),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                                     color = WarningAmber
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Camera Cổng RA đã nhận diện xe nhưng chưa có lệnh ra. Bấm nút bên dưới để xác nhận và tự động mở barie ngay lập tức.",
+                                text = tr(
+                                    "Camera Cổng RA đã nhận diện xe nhưng chưa có lệnh ra. Bấm nút bên dưới để xác nhận và tự động mở barie ngay lập tức.",
+                                    "The Exit Gate camera detected your vehicle without an exit command. Tap below to confirm and open the barrier immediately."
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurface
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             ParkingPrimaryButton(
-                                text = "Xác nhận ra & Mở Cổng RA ngay",
+                                text = tr("Xác nhận ra & Mở Cổng RA ngay", "Confirm & Open Exit Gate Now"),
                                 onClick = { showConfirmExitDialog = true },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -359,19 +369,22 @@ fun SessionScreen(
                                 )
                                 Spacer(modifier = Modifier.width(8.dp))
                                 Text(
-                                    text = "Chuẩn bị rời bãi?",
+                                    text = tr("Chuẩn bị rời bãi?", "Ready to leave?"),
                                     style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                                 )
                             }
                             Spacer(modifier = Modifier.height(6.dp))
                             Text(
-                                text = "Gửi yêu cầu trước khi tới Cổng RA (hiệu lực 5 phút) để hệ thống xác nhận mở barie.",
+                                text = tr(
+                                    "Gửi yêu cầu trước khi tới Cổng RA (hiệu lực 5 phút) để hệ thống xác nhận mở barie.",
+                                    "Send a request before reaching the Exit Gate (valid for 5 minutes) so the barrier opens automatically."
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
                             Spacer(modifier = Modifier.height(12.dp))
                             ParkingPrimaryButton(
-                                text = "Gửi yêu cầu ra khỏi bãi",
+                                text = tr("Gửi yêu cầu ra khỏi bãi", "Request Exit"),
                                 onClick = { showConfirmExitDialog = true },
                                 modifier = Modifier.fillMaxWidth()
                             )
@@ -403,11 +416,15 @@ fun SessionScreen(
                             Spacer(modifier = Modifier.width(10.dp))
                             Column {
                                 Text(
-                                    text = "Vị trí ô đỗ: $actualSlot",
+                                    text = tr("Vị trí ô đỗ: $actualSlot", "Assigned slot: $actualSlot"),
                                     style = MaterialTheme.typography.labelLarge.copy(fontWeight = FontWeight.Bold)
                                 )
                                 Text(
-                                    text = if (isZoneA) "Từ cổng barie, rẽ trái để vào Khu A" else "Từ cổng barie, rẽ phải để vào Khu B",
+                                    text = if (isZoneA) {
+                                        tr("Từ cổng barie, rẽ trái để vào Khu A", "From the barrier gate, turn left into Zone A")
+                                    } else {
+                                        tr("Từ cổng barie, rẽ phải để vào Khu B", "From the barrier gate, turn right into Zone B")
+                                    },
                                     style = MaterialTheme.typography.bodySmall,
                                     color = MaterialTheme.colorScheme.onSurfaceVariant
                                 )
@@ -426,15 +443,29 @@ fun SessionScreen(
             AlertDialog(
                 onDismissRequest = { showConfirmExitDialog = false },
                 title = {
-                    Text(if (uiState.isWaitingAtExitGate) "Xác nhận & Mở Cổng RA ngay?" else "Xác nhận ra khỏi bãi?")
+                    Text(
+                        if (uiState.isWaitingAtExitGate) {
+                            tr("Xác nhận & Mở Cổng RA ngay?", "Confirm & Open Exit Gate Now?")
+                        } else {
+                            tr("Xác nhận ra khỏi bãi?", "Confirm Exit Request?")
+                        }
+                    )
                 },
                 text = {
                     val estFee = uiState.feeResult?.fee
-                    val feeLine = if (estFee != null) "\nPhí tạm tính: ${estFee}đ" else ""
+                    val feeLine = if (estFee != null) {
+                        tr("\nPhí tạm tính: ${estFee}đ", "\nEstimated fee: ${estFee}đ")
+                    } else ""
                     val bodyText = if (uiState.isWaitingAtExitGate) {
-                        "Xe biển số ${session.plateDisplay} đang chờ tại Cổng RA. Barie Cổng RA sẽ tự động mở ngay sau khi bạn xác nhận.$feeLine"
+                        tr(
+                            "Xe biển số ${session.plateDisplay} đang chờ tại Cổng RA. Barie Cổng RA sẽ tự động mở ngay sau khi bạn xác nhận.$feeLine",
+                            "Vehicle ${session.plateDisplay} is waiting at the Exit Gate. The barrier will open automatically once confirmed.$feeLine"
+                        )
                     } else {
-                        "Xe biển số ${session.plateDisplay} sẽ được cấp quyền mở barie Cổng RA trong vòng 5 phút.$feeLine"
+                        tr(
+                            "Xe biển số ${session.plateDisplay} sẽ được cấp quyền mở barie Cổng RA trong vòng 5 phút.$feeLine",
+                            "Vehicle ${session.plateDisplay} will be authorized to open the Exit Gate barrier for 5 minutes.$feeLine"
+                        )
                     }
                     Text(bodyText)
                 },
@@ -442,15 +473,36 @@ fun SessionScreen(
                     TextButton(
                         onClick = {
                             showConfirmExitDialog = false
-                            viewModel.requestExit()
+                            BiometricAuthHelper.authenticateOrRun(
+                                context = context,
+                                enabled = biometricEnabled,
+                                title = if (uiState.isWaitingAtExitGate) {
+                                    trLocale(locale, "Xác nhận mở Cổng RA", "Confirm Exit Gate")
+                                } else {
+                                    trLocale(locale, "Xác nhận gửi lệnh ra bãi", "Confirm Exit Request")
+                                },
+                                subtitle = trLocale(
+                                    locale,
+                                    "Xác thực sinh trắc học cho xe ${session.plateDisplay}",
+                                    "Verify biometrics for vehicle ${session.plateDisplay}"
+                                ),
+                                onSuccess = { viewModel.requestExit() },
+                                onError = { biometricError = it }
+                            )
                         }
                     ) {
-                        Text(if (uiState.isWaitingAtExitGate) "Mở Cổng RA ngay" else "Xác nhận gửi")
+                        Text(
+                            if (uiState.isWaitingAtExitGate) {
+                                tr("Mở Cổng RA ngay", "Open Exit Gate")
+                            } else {
+                                tr("Xác nhận gửi", "Confirm")
+                            }
+                        )
                     }
                 },
                 dismissButton = {
                     TextButton(onClick = { showConfirmExitDialog = false }) {
-                        Text("Hủy")
+                        Text(tr("Hủy", "Cancel"))
                     }
                 }
             )
@@ -459,20 +511,23 @@ fun SessionScreen(
         uiState.autoExitSuccessMessage?.let { successMsg ->
             AlertDialog(
                 onDismissRequest = viewModel::clearAutoExitSuccess,
-                title = { Text("Đã mở Cổng RA") },
+                title = { Text(tr("Đã mở Cổng RA", "Exit Gate Opened")) },
                 text = { Text(successMsg) },
                 confirmButton = {
                     TextButton(onClick = viewModel::clearAutoExitSuccess) {
-                        Text("Đóng")
+                        Text(tr("Đóng", "Close"))
                     }
                 }
             )
         }
 
-        uiState.errorMessage?.let { error ->
+        (biometricError ?: uiState.errorMessage)?.let { error ->
             ErrorDialog(
                 message = error,
-                onDismiss = viewModel::clearError
+                onDismiss = {
+                    biometricError = null
+                    viewModel.clearError()
+                }
             )
         }
     }

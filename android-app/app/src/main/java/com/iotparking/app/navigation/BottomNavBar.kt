@@ -15,6 +15,9 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.sp
 import androidx.navigation.NavController
 import androidx.navigation.NavGraph.Companion.findStartDestination
 import androidx.navigation.compose.currentBackStackEntryAsState
@@ -57,7 +60,19 @@ fun BottomNavBar(navController: NavController) {
                 val selected = currentRoute == item.route
                 NavigationBarItem(
                     icon = { Icon(imageVector = item.icon, contentDescription = stringResource(item.titleRes)) },
-                    label = { Text(text = stringResource(item.titleRes)) },
+                    label = {
+                        Text(
+                            text = stringResource(item.titleRes),
+                            maxLines = 1,
+                            softWrap = false,
+                            overflow = TextOverflow.Ellipsis,
+                            textAlign = TextAlign.Center,
+                            style = MaterialTheme.typography.labelSmall.copy(
+                                fontSize = 11.sp,
+                                letterSpacing = 0.sp
+                            )
+                        )
+                    },
                     selected = selected,
                     onClick = {
                         if (currentRoute != item.route) {

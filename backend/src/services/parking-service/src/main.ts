@@ -688,14 +688,14 @@ app.post<{ Params: { id: string } }>("/api/v1/sessions/:id/request-exit", async 
          FROM lots WHERE id = $1`,
         [session.lot_id]
       );
-      const pricePerBlock = Number(lot.rows[0]?.price_per_block || 5000);
-      const blockMinutes = Number(lot.rows[0]?.block_minutes || 60);
-      const graceMinutes = Number(lot.rows[0]?.grace_minutes || 15);
+      const pricePerBlock = Number(lot.rows[0]?.price_per_block ?? 5000);
+      const blockMinutes = Number(lot.rows[0]?.block_minutes ?? 60);
+      const graceMinutes = Number(lot.rows[0]?.grace_minutes ?? 15);
       const exitTimeMs = Date.now();
-      const durationMin = Math.max(0, Math.round(
-        (exitTimeMs - new Date(session.entry_time as string).getTime()) / 60_000
+      const durationMin = Math.max(1, Math.ceil(
+        Math.max(0, exitTimeMs - new Date(session.entry_time as string).getTime()) / 60_000
       ));
-      const depositApplied = Number(session.deposit_applied || 0);
+      const depositApplied = Number(session.deposit_applied ?? 0);
       const { fee, amountCharged, depositRefund } = calculateParkingFee(
         durationMin, graceMinutes, blockMinutes, pricePerBlock, depositApplied
       );
@@ -1596,15 +1596,15 @@ app.post<{ Params: { id: string } }>(
         [session.lot_id]
       );
       const exitTimeMs = body.exitTimeMs || Date.now();
-      const durationMin = Math.max(0, Math.round(
-        (exitTimeMs - new Date(session.entry_time).getTime()) / 60_000
+      const durationMin = Math.max(1, Math.ceil(
+        Math.max(0, exitTimeMs - new Date(session.entry_time).getTime()) / 60_000
       ));
       const feeResult = calculateParkingFee(
         durationMin,
-        Number(lot.rows[0]?.grace_minutes || 15),
-        Number(lot.rows[0]?.block_minutes || 60),
-        Number(lot.rows[0]?.price_per_block || 5000),
-        Number(session.deposit_applied || 0)
+        Number(lot.rows[0]?.grace_minutes ?? 15),
+        Number(lot.rows[0]?.block_minutes ?? 60),
+        Number(lot.rows[0]?.price_per_block ?? 5000),
+        Number(session.deposit_applied ?? 0)
       );
       const fee = body.waiveFee ? 0 : feeResult.fee;
       const amountCharged = body.waiveFee ? 0 : feeResult.amountCharged;
@@ -2212,14 +2212,14 @@ async function processGateEvent(rawBody: unknown) {
        FROM lots WHERE id = $1`,
       [session.lot_id]
     );
-    const pricePerBlock = Number(lot.rows[0]?.price_per_block || 5000);
-    const blockMinutes = Number(lot.rows[0]?.block_minutes || 60);
-    const graceMinutes = Number(lot.rows[0]?.grace_minutes || 15);
+    const pricePerBlock = Number(lot.rows[0]?.price_per_block ?? 5000);
+    const blockMinutes = Number(lot.rows[0]?.block_minutes ?? 60);
+    const graceMinutes = Number(lot.rows[0]?.grace_minutes ?? 15);
     const exitTimeMs = Date.now();
-    const durationMin = Math.max(0, Math.round(
-      (exitTimeMs - new Date(session.entry_time as string).getTime()) / 60_000
+    const durationMin = Math.max(1, Math.ceil(
+      Math.max(0, exitTimeMs - new Date(session.entry_time as string).getTime()) / 60_000
     ));
-    const depositApplied = Number(session.deposit_applied || 0);
+    const depositApplied = Number(session.deposit_applied ?? 0);
     const feeResult = calculateParkingFee(
       durationMin, graceMinutes, blockMinutes, pricePerBlock, depositApplied
     );

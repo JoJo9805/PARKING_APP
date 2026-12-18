@@ -31,6 +31,9 @@ android {
         val useFirebaseAuthEmulator =
             (project.findProperty("FIREBASE_AUTH_EMULATOR") as? String) ?: "true"
         buildConfigField("boolean", "USE_FIREBASE_AUTH_EMULATOR", useFirebaseAuthEmulator)
+        val firebaseAuthEmulatorHost =
+            (project.findProperty("FIREBASE_AUTH_EMULATOR_HOST") as? String) ?: "10.0.2.2"
+        buildConfigField("String", "FIREBASE_AUTH_EMULATOR_HOST", "\"$firebaseAuthEmulatorHost\"")
     }
 
     buildTypes {
@@ -78,6 +81,7 @@ dependencies {
     implementation("com.google.android.material:material:1.12.0")
     implementation(libs.androidx.activity.compose)
     implementation(libs.androidx.splashscreen)
+    implementation(libs.androidx.biometric)
 
     // Lifecycle
     implementation(libs.androidx.lifecycle.runtime.ktx)

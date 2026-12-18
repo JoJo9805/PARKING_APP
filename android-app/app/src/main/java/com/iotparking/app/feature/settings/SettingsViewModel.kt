@@ -9,12 +9,15 @@ import com.iotparking.app.core.data.datasource.PreferencesDataStore
 import com.iotparking.app.core.data.repository.AuthRepository
 import com.iotparking.app.core.data.repository.UserRepository
 import com.iotparking.app.core.domain.model.User
+import com.iotparking.app.core.notification.OngoingSessionNotifier
 import dagger.hilt.android.lifecycle.HiltViewModel
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import javax.inject.Inject
 
 data class SettingsUiState(
@@ -24,6 +27,7 @@ data class SettingsUiState(
     val locale: String = "vi",
     val reminderEnabled: Boolean = true,
     val reminderMinutes: Int = 10,
+    val biometricEnabled: Boolean = true,
     val isEditingName: Boolean = false,
     val displayNameInput: String = "",
     val isLoading: Boolean = false,
@@ -37,7 +41,8 @@ class SettingsViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val userRepository: UserRepository,
     private val preferencesDataStore: PreferencesDataStore,
-    private val auth: FirebaseAuth
+    private val auth: FirebaseAuth,
+    private val ongoingSessionNotifier: OngoingSessionNotifier
 ) : ViewModel() {
 
     private val _uiState = MutableStateFlow(SettingsUiState())
@@ -91,6 +96,12 @@ class SettingsViewModel @Inject constructor(
                 _uiState.update { it.copy(reminderMinutes = mins) }
             }
         }
+
+        viewModelScope.launch {
+            preferencesDataStore.biometricEnabled.collect { enabled ->
+                _uiState.update { it.copy(biometricEnabled = enabled) }
+            }
+        }
     }
 
     fun onDisplayNameChanged(name: String) {
@@ -136,9 +147,12 @@ class SettingsViewModel @Inject constructor(
             if (uid != null) {
                 userRepository.updateLocale(uid, localeCode)
             }
-            // Áp dụng qua AppCompatDelegate
-            val appLocale = LocaleListCompat.forLanguageTags(localeCode)
-            AppCompatDelegate.setApplicationLocales(appLocale)
+            ongoingSessionNotifier.reconcile()
+            // Áp dụng qua AppCompatDelegate trên Main thread
+            withContext(Dispatchers.Main) {
+                val appLocale = LocaleListCompat.forLanguageTags(localeCode)
+                AppCompatDelegate.setApplicationLocales(appLocale)
+            }
         }
     }
 
@@ -152,6 +166,17 @@ class SettingsViewModel @Inject constructor(
         viewModelScope.launch {
             preferencesDataStore.setReminderMinutes(minutes)
         }
+    }
+
+    fun setBiometricEnabled(enabled: Boolean) {
+        viewModelScope.launch {
+            preferencesDataStore.setBiometricEnabled(enabled)
+            ongoingSessionNotifier.reconcile()
+        }
+    }
+
+    fun showError(message: String) {
+        _uiState.update { it.copy(errorMessage = message) }
     }
 
     fun changePassword(newPass: String) {

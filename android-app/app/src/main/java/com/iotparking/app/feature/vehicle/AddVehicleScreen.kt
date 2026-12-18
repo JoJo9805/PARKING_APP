@@ -45,6 +45,7 @@ import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.designsystem.component.ParkingTextField
 import com.iotparking.app.core.designsystem.theme.SuccessGreen
 import com.iotparking.app.core.domain.model.VehicleType
+import com.iotparking.app.core.i18n.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -81,7 +82,7 @@ fun AddVehicleScreen(
                 .verticalScroll(rememberScrollState())
         ) {
             Text(
-                text = "Thông tin phương tiện",
+                text = tr("Thông tin phương tiện", "Vehicle Information"),
                 style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
             )
             Spacer(modifier = Modifier.height(16.dp))
@@ -90,7 +91,10 @@ fun AddVehicleScreen(
             ParkingTextField(
                 value = uiState.plateInput,
                 onValueChange = viewModel::onPlateInputChanged,
-                label = "Biển số xe ô tô (Ví dụ: 51A-123.45 hoặc 30H-999.88)",
+                label = tr(
+                    "Biển số xe ô tô (Ví dụ: 51A-123.45 hoặc 30H-999.88)",
+                    "Car license plate (e.g. 51A-123.45 or 30H-999.88)"
+                ),
                 placeholder = "51A-123.45"
             )
 
@@ -115,8 +119,17 @@ fun AddVehicleScreen(
                     )
                     Spacer(modifier = Modifier.width(8.dp))
                     Text(
-                        text = if (uiState.isPlateValid) "Biển số chuẩn hóa: ${uiState.plateNormalizedPreview}"
-                        else "Định dạng biển số chưa đúng (Ví dụ: 51A12345, 30H99988)",
+                        text = if (uiState.isPlateValid) {
+                            tr(
+                                "Biển số chuẩn hóa: ${uiState.plateNormalizedPreview}",
+                                "Normalized plate: ${uiState.plateNormalizedPreview}"
+                            )
+                        } else {
+                            tr(
+                                "Định dạng biển số chưa đúng (Ví dụ: 51A12345, 30H99988)",
+                                "Invalid plate format (e.g. 51A12345, 30H99988)"
+                            )
+                        },
                         style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                         color = if (uiState.isPlateValid) SuccessGreen else MaterialTheme.colorScheme.error
                     )
@@ -142,12 +155,15 @@ fun AddVehicleScreen(
                 Spacer(modifier = Modifier.width(10.dp))
                 Column {
                     Text(
-                        text = "Loại phương tiện: Ô tô",
+                        text = tr("Loại phương tiện: Ô tô", "Vehicle type: Car"),
                         style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold),
                         color = MaterialTheme.colorScheme.onSurface
                     )
                     Text(
-                        text = "Hệ thống quản lý và đặt chỗ dành riêng cho ô tô",
+                        text = tr(
+                            "Hệ thống quản lý và đặt chỗ dành riêng cho ô tô",
+                            "Parking management and reservations are designed for cars"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -160,8 +176,8 @@ fun AddVehicleScreen(
             ParkingTextField(
                 value = uiState.nicknameInput,
                 onValueChange = viewModel::onNicknameInputChanged,
-                label = "Tên gợi nhớ (Ví dụ: Xe đi làm, Xe gia đình)",
-                placeholder = "Xe của tôi"
+                label = tr("Tên gợi nhớ (Ví dụ: Xe đi làm, Xe gia đình)", "Nickname (e.g. Daily Car, Family Car)"),
+                placeholder = tr("Xe của tôi", "My Car")
             )
 
             Spacer(modifier = Modifier.height(16.dp))
@@ -172,14 +188,17 @@ fun AddVehicleScreen(
                     checked = uiState.setDefault,
                     onCheckedChange = viewModel::onSetDefaultToggled
                 )
-                Text(text = "Đặt làm phương tiện mặc định khi mở app", style = MaterialTheme.typography.bodyMedium)
+                Text(
+                    text = tr("Đặt làm phương tiện mặc định khi mở app", "Set as default vehicle"),
+                    style = MaterialTheme.typography.bodyMedium
+                )
             }
 
             Spacer(modifier = Modifier.height(28.dp))
 
             // Add Button
             ParkingPrimaryButton(
-                text = "Thêm xe vào tài khoản",
+                text = tr("Thêm xe vào tài khoản", "Add Vehicle"),
                 enabled = uiState.isPlateValid,
                 isLoading = uiState.isLoading,
                 onClick = viewModel::addVehicle

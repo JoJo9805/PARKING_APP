@@ -22,7 +22,9 @@ import androidx.compose.material.icons.filled.ChevronRight
 import androidx.compose.material.icons.filled.CreditCard
 import androidx.compose.material.icons.filled.DarkMode
 import androidx.compose.material.icons.filled.DirectionsCar
+import androidx.biometric.BiometricManager
 import androidx.compose.material.icons.filled.Edit
+import androidx.compose.material.icons.filled.Fingerprint
 import androidx.compose.material.icons.filled.Language
 import androidx.compose.material.icons.filled.Lock
 import androidx.compose.material.icons.filled.Logout
@@ -54,6 +56,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -63,6 +66,10 @@ import com.iotparking.app.core.designsystem.component.ConfirmDialog
 import com.iotparking.app.core.designsystem.component.ErrorDialog
 import com.iotparking.app.core.designsystem.component.LoadingOverlay
 import com.iotparking.app.core.designsystem.component.ParkingDangerButton
+import com.iotparking.app.core.i18n.LocalAppLocale
+import com.iotparking.app.core.i18n.tr
+import com.iotparking.app.core.i18n.trLocale
+import com.iotparking.app.core.security.BiometricAuthHelper
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -75,6 +82,8 @@ fun SettingsScreen(
     onSignOutSuccess: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val locale = LocalAppLocale.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showSignOutConfirm by remember { mutableStateOf(false) }
 
@@ -143,13 +152,13 @@ fun SettingsScreen(
                                         modifier = Modifier.weight(1f)
                                     )
                                     TextButton(onClick = viewModel::saveDisplayName) {
-                                        Text("Lưu")
+                                        Text(tr("Lưu", "Save"))
                                     }
                                 }
                             } else {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     Text(
-                                        text = uiState.user?.displayName ?: "Người dùng",
+                                        text = uiState.user?.displayName ?: tr("Người dùng", "User"),
                                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                                     )
                                     IconButton(
@@ -158,7 +167,7 @@ fun SettingsScreen(
                                     ) {
                                         Icon(
                                             Icons.Default.Edit,
-                                            contentDescription = "Sửa tên",
+                                            contentDescription = tr("Sửa tên", "Edit name"),
                                             modifier = Modifier.size(16.dp)
                                         )
                                     }
@@ -186,25 +195,25 @@ fun SettingsScreen(
                 Column {
                     SettingsTile(
                         icon = Icons.Default.DirectionsCar,
-                        title = "Quản lý phương tiện",
+                        title = tr("Quản lý phương tiện", "Manage Vehicles"),
                         onClick = onNavigateToVehicles
                     )
                     Divider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsTile(
                         icon = Icons.Default.CreditCard,
-                        title = "Quản lý thẻ thanh toán",
+                        title = tr("Quản lý thẻ thanh toán", "Payment Cards"),
                         onClick = onNavigateToCards
                     )
                     Divider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsTile(
                         icon = Icons.Default.Notifications,
-                        title = "Hộp thư thông báo",
+                        title = tr("Hộp thư thông báo", "Notification Inbox"),
                         onClick = onNavigateToInbox
                     )
                     Divider(modifier = Modifier.padding(horizontal = 16.dp))
                     SettingsTile(
                         icon = Icons.Default.Lock,
-                        title = "Đổi mật khẩu",
+                        title = tr("Đổi mật khẩu", "Change Password"),
                         onClick = onNavigateToChangePassword
                     )
                 }
@@ -220,33 +229,32 @@ fun SettingsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Tùy chọn ứng dụng",
+                        text = tr("Tùy chọn ứng dụng", "App Preferences"),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
 
                     // Language
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.Language, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text(text = "Ngôn ngữ", style = MaterialTheme.typography.bodyLarge)
+                            Text(text = tr("Ngôn ngữ", "Language"), style = MaterialTheme.typography.bodyLarge)
                         }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             FilterChip(
                                 selected = uiState.locale == "vi",
                                 onClick = { viewModel.setLocale("vi") },
-                                label = { Text("Tiếng Việt") }
+                                label = { Text("Tiếng Việt", maxLines = 1) }
                             )
                             FilterChip(
                                 selected = uiState.locale == "en",
                                 onClick = { viewModel.setLocale("en") },
-                                label = { Text("English") }
+                                label = { Text("English", maxLines = 1) }
                             )
                         }
                     }
@@ -256,32 +264,31 @@ fun SettingsScreen(
                     Spacer(modifier = Modifier.height(16.dp))
 
                     // Theme
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceBetween,
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
+                    Column(modifier = Modifier.fillMaxWidth()) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
                             Icon(Icons.Default.DarkMode, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                             Spacer(modifier = Modifier.width(12.dp))
-                            Text(text = "Giao diện", style = MaterialTheme.typography.bodyLarge)
+                            Text(text = tr("Giao diện", "Appearance"), style = MaterialTheme.typography.bodyLarge)
                         }
-
-                        Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        Spacer(modifier = Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.spacedBy(8.dp)
+                        ) {
                             FilterChip(
                                 selected = uiState.themeMode == "SYSTEM",
                                 onClick = { viewModel.setTheme("SYSTEM") },
-                                label = { Text("Hệ thống") }
+                                label = { Text(tr("Hệ thống", "System"), maxLines = 1) }
                             )
                             FilterChip(
                                 selected = uiState.themeMode == "LIGHT",
                                 onClick = { viewModel.setTheme("LIGHT") },
-                                label = { Text("Sáng") }
+                                label = { Text(tr("Sáng", "Light"), maxLines = 1) }
                             )
                             FilterChip(
                                 selected = uiState.themeMode == "DARK",
                                 onClick = { viewModel.setTheme("DARK") },
-                                label = { Text("Tối") }
+                                label = { Text(tr("Tối", "Dark"), maxLines = 1) }
                             )
                         }
                     }
@@ -296,10 +303,17 @@ fun SettingsScreen(
                         horizontalArrangement = Arrangement.SpaceBetween,
                         verticalAlignment = Alignment.CenterVertically
                     ) {
-                        Column {
-                            Text(text = "Nhắc nhở thời gian đỗ", style = MaterialTheme.typography.bodyLarge)
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp)
+                        ) {
+                            Text(text = tr("Nhắc nhở thời gian đỗ", "Parking Reminders"), style = MaterialTheme.typography.bodyLarge)
                             Text(
-                                text = "Báo trước ${uiState.reminderMinutes} phút khi sắp hết hạn đỗ dự kiến",
+                                text = tr(
+                                    "Báo trước ${uiState.reminderMinutes} phút khi sắp hết hạn đỗ dự kiến",
+                                    "Notify ${uiState.reminderMinutes} minutes before reservation expiry"
+                                ),
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
                             )
@@ -309,6 +323,69 @@ fun SettingsScreen(
                             onCheckedChange = viewModel::setReminderEnabled
                         )
                     }
+
+                    Spacer(modifier = Modifier.height(16.dp))
+                    Divider()
+                    Spacer(modifier = Modifier.height(16.dp))
+
+                    // Biometric security toggle
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Row(
+                            verticalAlignment = Alignment.CenterVertically,
+                            modifier = Modifier
+                                .weight(1f)
+                                .padding(end = 12.dp)
+                        ) {
+                            Icon(
+                                imageVector = Icons.Default.Fingerprint,
+                                contentDescription = null,
+                                tint = MaterialTheme.colorScheme.primary
+                            )
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column {
+                                Text(
+                                    text = tr("Bảo mật sinh trắc học", "Biometric Security"),
+                                    style = MaterialTheme.typography.bodyLarge
+                                )
+                                Text(
+                                    text = tr(
+                                        "Yêu cầu vân tay/khuôn mặt khi mở Cổng RA, đặt cọc và quản lý thẻ",
+                                        "Require fingerprint/face when opening Exit Gate, reserving, or managing cards"
+                                    ),
+                                    style = MaterialTheme.typography.bodySmall,
+                                    color = MaterialTheme.colorScheme.onSurfaceVariant
+                                )
+                            }
+                        }
+                        Switch(
+                            checked = uiState.biometricEnabled,
+                            onCheckedChange = { newValue ->
+                                if (newValue) {
+                                    viewModel.setBiometricEnabled(true)
+                                } else if (
+                                    BiometricAuthHelper.canAuthenticate(context) == BiometricManager.BIOMETRIC_SUCCESS
+                                ) {
+                                    BiometricAuthHelper.authenticate(
+                                        context = context,
+                                        title = trLocale(locale, "Tắt bảo mật sinh trắc học", "Disable Biometric Security"),
+                                        subtitle = trLocale(
+                                            locale,
+                                            "Xác thực để tắt yêu cầu vân tay/khuôn mặt",
+                                            "Verify biometrics to disable protection"
+                                        ),
+                                        onSuccess = { viewModel.setBiometricEnabled(false) },
+                                        onError = { viewModel.showError(it) }
+                                    )
+                                } else {
+                                    viewModel.setBiometricEnabled(false)
+                                }
+                            }
+                        )
+                    }
                 }
             }
 
@@ -316,7 +393,7 @@ fun SettingsScreen(
 
             // Sign out button
             ParkingDangerButton(
-                text = "Đăng xuất",
+                text = tr("Đăng xuất", "Sign Out"),
                 onClick = { showSignOutConfirm = true }
             )
 
@@ -326,10 +403,13 @@ fun SettingsScreen(
         // Sign Out Confirmation Dialog
         if (showSignOutConfirm) {
             ConfirmDialog(
-                title = "Xác nhận đăng xuất",
-                message = "Đăng xuất sẽ xóa token thông báo FCM trên thiết bị này và hủy các thông báo đỗ xe đang ghim. Bạn có chắc chắn muốn đăng xuất?",
-                confirmText = "Đăng xuất",
-                cancelText = "Hủy",
+                title = tr("Xác nhận đăng xuất", "Confirm Sign Out"),
+                message = tr(
+                    "Đăng xuất sẽ xóa token thông báo FCM trên thiết bị này và hủy các thông báo đỗ xe đang ghim. Bạn có chắc chắn muốn đăng xuất?",
+                    "Signing out clears this device's FCM token and pinned parking notifications. Are you sure you want to sign out?"
+                ),
+                confirmText = tr("Đăng xuất", "Sign Out"),
+                cancelText = tr("Hủy", "Cancel"),
                 isDestructive = true,
                 onConfirm = {
                     showSignOutConfirm = false

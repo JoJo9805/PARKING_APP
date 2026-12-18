@@ -48,6 +48,7 @@ import com.iotparking.app.core.designsystem.component.ParkingTextField
 import com.iotparking.app.core.designsystem.component.ParkingTextButton
 import com.iotparking.app.core.designsystem.theme.SuccessGreen
 import com.iotparking.app.core.designsystem.theme.WarningAmber
+import com.iotparking.app.core.i18n.tr
 
 @Composable
 fun RegisterScreen(
@@ -104,7 +105,7 @@ fun RegisterScreen(
                 value = uiState.displayName,
                 onValueChange = viewModel::updateDisplayName,
                 label = stringResource(R.string.display_name_label),
-                placeholder = "Nguyễn Văn A",
+                placeholder = tr("Nguyễn Văn A", "John Doe"),
                 leadingIcon = { Icon(Icons.Default.Person, contentDescription = null) },
                 isError = uiState.displayNameError != null,
                 errorMessage = uiState.displayNameError,

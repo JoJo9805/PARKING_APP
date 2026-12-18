@@ -35,6 +35,7 @@ import androidx.compose.material3.Scaffold
 import androidx.compose.material3.Text
 import androidx.compose.material3.TopAppBar
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -58,17 +59,25 @@ import com.iotparking.app.core.designsystem.component.ParkingDangerButton
 import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.designsystem.component.ParkingSecondaryButton
 import com.iotparking.app.core.designsystem.theme.WarningAmber
+import com.iotparking.app.core.i18n.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun ActiveReservationScreen(
     viewModel: ReservationViewModel,
-    onNavigateBack: () -> Unit
+    onNavigateBack: () -> Unit,
+    onNavigateToActiveSession: (String) -> Unit = {}
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val res = uiState.activeReservation
     val context = LocalContext.current
     var showCancelDialog by remember { mutableStateOf(false) }
+
+    LaunchedEffect(uiState.fulfilledSessionId) {
+        val sessionId = uiState.fulfilledSessionId ?: return@LaunchedEffect
+        viewModel.consumeFulfilledSession()
+        onNavigateToActiveSession(sessionId)
+    }
 
     Scaffold(
         topBar = {
@@ -84,14 +93,17 @@ fun ActiveReservationScreen(
     ) { paddingValues ->
         if (res == null) {
             EmptyState(
-                title = "Không có lượt giữ chỗ",
-                description = "Lượt đặt chỗ của bạn có thể đã hết hạn hoặc đã hoàn tất khi xe vào bãi.",
+                title = tr("Không có lượt giữ chỗ", "No Active Reservation"),
+                description = tr(
+                    "Lượt đặt chỗ của bạn có thể đã hết hạn hoặc đã hoàn tất khi xe vào bãi.",
+                    "Your reservation may have expired or been fulfilled on entry."
+                ),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues),
                 action = {
                     ParkingPrimaryButton(
-                        text = "Quay lại",
+                        text = tr("Quay lại", "Go Back"),
                         onClick = onNavigateBack,
                         modifier = Modifier.width(160.dp)
                     )
@@ -129,7 +141,11 @@ fun ActiveReservationScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = if (uiState.isExpiredPending) "ĐANG XÁC NHẬN HẾT HẠN..." else "THỜI GIAN GIỮ CHỖ CÒN LẠI",
+                            text = if (uiState.isExpiredPending) {
+                                tr("ĐANG XÁC NHẬN HẾT HẠN...", "CHECKING EXPIRATION...")
+                            } else {
+                                tr("THỜI GIAN GIỮ CHỖ CÒN LẠI", "RESERVATION TIME REMAINING")
+                            },
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -163,7 +179,7 @@ fun ActiveReservationScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(text = "Bãi đỗ xe", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(text = tr("Bãi đỗ xe", "Parking lot"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(text = res.lotName, fontWeight = FontWeight.Bold)
                         }
                         Spacer(modifier = Modifier.height(10.dp))
@@ -172,7 +188,7 @@ fun ActiveReservationScreen(
                             horizontalArrangement = Arrangement.SpaceBetween,
                             verticalAlignment = Alignment.CenterVertically
                         ) {
-                            Text(text = "Vị trí ô đỗ", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(text = tr("Vị trí ô đỗ", "Assigned slot"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Box(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(8.dp))
@@ -191,7 +207,7 @@ fun ActiveReservationScreen(
                             modifier = Modifier.fillMaxWidth(),
                             horizontalArrangement = Arrangement.SpaceBetween
                         ) {
-                            Text(text = "Biển số xe đăng ký", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                            Text(text = tr("Biển số xe đăng ký", "License plate"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                             Text(text = res.plateDisplay, fontWeight = FontWeight.Bold)
                         }
 
@@ -213,8 +229,11 @@ fun ActiveReservationScreen(
                             )
                             Spacer(modifier = Modifier.width(8.dp))
                             Text(
-                                text = if (isZoneA) "Qua cổng barie -> RẼ TRÁI vào Khu A (Ô ${res.slotId})"
-                                else "Qua cổng barie -> RẼ PHẢI vào Khu B (Ô ${res.slotId})",
+                                text = if (isZoneA) {
+                                    tr("Qua cổng barie -> RẼ TRÁI vào Khu A (Ô ${res.slotId})", "Past the gate -> TURN LEFT to Zone A (Slot ${res.slotId})")
+                                } else {
+                                    tr("Qua cổng barie -> RẼ PHẢI vào Khu B (Ô ${res.slotId})", "Past the gate -> TURN RIGHT to Zone B (Slot ${res.slotId})")
+                                },
                                 style = MaterialTheme.typography.bodySmall.copy(fontWeight = FontWeight.Bold),
                                 color = MaterialTheme.colorScheme.primary
                             )
@@ -226,7 +245,7 @@ fun ActiveReservationScreen(
 
                 // Action buttons: Chỉ đường, Gia hạn, Hủy đặt chỗ
                 ParkingSecondaryButton(
-                    text = "Chỉ đường đến bãi đỗ",
+                    text = tr("Chỉ đường đến bãi đỗ", "Directions to Parking Lot"),
                     onClick = {
                         val fallbackIntent = Intent(Intent.ACTION_VIEW, Uri.parse("geo:0,0?q=${res.lotName}"))
                         context.startActivity(fallbackIntent)
@@ -235,8 +254,12 @@ fun ActiveReservationScreen(
 
                 if (res.extendCount < res.maxExtendCount) {
                     Spacer(modifier = Modifier.height(12.dp))
+                    val remainingExtends = res.maxExtendCount - res.extendCount
                     ParkingPrimaryButton(
-                        text = "Gia hạn thêm 15 phút (Còn ${res.maxExtendCount - res.extendCount} lần)",
+                        text = tr(
+                            "Gia hạn thêm 15 phút (Còn $remainingExtends lần)",
+                            "Extend +15 min ($remainingExtends left)"
+                        ),
                         onClick = viewModel::extendReservation,
                         isLoading = uiState.isLoading
                     )
@@ -244,7 +267,7 @@ fun ActiveReservationScreen(
 
                 Spacer(modifier = Modifier.height(12.dp))
                 ParkingDangerButton(
-                    text = "Hủy đặt chỗ",
+                    text = tr("Hủy đặt chỗ", "Cancel Reservation"),
                     onClick = { showCancelDialog = true }
                 )
             }
@@ -253,10 +276,13 @@ fun ActiveReservationScreen(
         // Cancel Confirmation Dialog
         if (showCancelDialog) {
             ConfirmDialog(
-                title = "Xác nhận hủy đặt chỗ?",
-                message = "Bạn có chắc chắn muốn hủy lượt giữ chỗ ô ${res?.slotId ?: ""} này? Ô đỗ sẽ được giải phóng cho xe khác.",
-                confirmText = "Hủy đặt chỗ",
-                cancelText = "Giữ lại",
+                title = tr("Xác nhận hủy đặt chỗ?", "Cancel Reservation?"),
+                message = tr(
+                    "Bạn có chắc chắn muốn hủy lượt giữ chỗ ô ${res?.slotId ?: ""} này? Ô đỗ sẽ được giải phóng cho xe khác.",
+                    "Are you sure you want to cancel your reservation for slot ${res?.slotId ?: ""}? The slot will be released."
+                ),
+                confirmText = tr("Hủy đặt chỗ", "Cancel Reservation"),
+                cancelText = tr("Giữ lại", "Keep"),
                 isDestructive = true,
                 onConfirm = {
                     showCancelDialog = false
@@ -269,9 +295,9 @@ fun ActiveReservationScreen(
         // Cancel Result Summary Dialog
         uiState.cancelResultSummary?.let { summary ->
             ConfirmDialog(
-                title = "Thông báo hủy",
+                title = tr("Thông báo hủy", "Cancellation Notice"),
                 message = summary,
-                confirmText = "Đóng",
+                confirmText = tr("Đóng", "Close"),
                 cancelText = "",
                 onConfirm = {
                     viewModel.clearCancelResult()

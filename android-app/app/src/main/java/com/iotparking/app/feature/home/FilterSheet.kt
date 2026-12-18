@@ -33,6 +33,7 @@ import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.designsystem.component.ParkingSecondaryButton
 import com.iotparking.app.core.domain.model.VehicleType
+import com.iotparking.app.core.i18n.tr
 
 @OptIn(ExperimentalMaterial3Api::class, ExperimentalLayoutApi::class)
 @Composable
@@ -68,23 +69,23 @@ fun FilterSheet(
             Spacer(modifier = Modifier.height(20.dp))
 
             // Sắp xếp
-            Text(text = "Sắp xếp theo", style = MaterialTheme.typography.titleSmall)
+            Text(text = tr("Sắp xếp theo", "Sort by"), style = MaterialTheme.typography.titleSmall)
             Spacer(modifier = Modifier.height(8.dp))
             FlowRow(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
                 FilterChip(
                     selected = sortBy == SortOption.NEAREST,
                     onClick = { sortBy = SortOption.NEAREST },
-                    label = { Text("Gần nhất") }
+                    label = { Text(tr("Gần nhất", "Nearest")) }
                 )
                 FilterChip(
                     selected = sortBy == SortOption.CHEAPEST,
                     onClick = { sortBy = SortOption.CHEAPEST },
-                    label = { Text("Giá rẻ nhất") }
+                    label = { Text(tr("Giá rẻ nhất", "Cheapest")) }
                 )
                 FilterChip(
                     selected = sortBy == SortOption.MOST_AVAILABLE,
                     onClick = { sortBy = SortOption.MOST_AVAILABLE },
-                    label = { Text("Nhiều chỗ nhất") }
+                    label = { Text(tr("Nhiều chỗ nhất", "Most Available")) }
                 )
             }
 
@@ -92,7 +93,10 @@ fun FilterSheet(
 
             // Mức giá tối đa
             Text(
-                text = "Mức giá tối đa: ${maxPrice.toInt()}đ / 30p",
+                text = tr(
+                    "Mức giá tối đa: ${maxPrice.toInt()}đ / 30p",
+                    "Max price: ${maxPrice.toInt()}đ / 30m"
+                ),
                 style = MaterialTheme.typography.titleSmall
             )
             Slider(
@@ -110,7 +114,7 @@ fun FilterSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "Chỉ bãi còn chỗ trống", style = MaterialTheme.typography.bodyMedium)
+                Text(text = tr("Chỉ bãi còn chỗ trống", "Available lots only"), style = MaterialTheme.typography.bodyMedium)
                 Switch(checked = onlyAvailable, onCheckedChange = { onlyAvailable = it })
             }
 
@@ -119,7 +123,7 @@ fun FilterSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "Có mái che", style = MaterialTheme.typography.bodyMedium)
+                Text(text = tr("Có mái che", "Covered parking"), style = MaterialTheme.typography.bodyMedium)
                 Switch(checked = hasRoof, onCheckedChange = { hasRoof = it })
             }
 
@@ -128,7 +132,7 @@ fun FilterSheet(
                 horizontalArrangement = Arrangement.SpaceBetween,
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Text(text = "Có sạc xe điện (EV)", style = MaterialTheme.typography.bodyMedium)
+                Text(text = tr("Có sạc xe điện (EV)", "EV Charging"), style = MaterialTheme.typography.bodyMedium)
                 Switch(checked = hasEv, onCheckedChange = { hasEv = it })
             }
 
@@ -140,7 +144,7 @@ fun FilterSheet(
                 horizontalArrangement = Arrangement.spacedBy(12.dp)
             ) {
                 ParkingSecondaryButton(
-                    text = "Đặt lại",
+                    text = tr("Đặt lại", "Reset"),
                     onClick = {
                         onlyAvailable = false
                         hasRoof = false
@@ -152,7 +156,7 @@ fun FilterSheet(
                     modifier = Modifier.weight(1f)
                 )
                 ParkingPrimaryButton(
-                    text = "Áp dụng",
+                    text = tr("Áp dụng", "Apply"),
                     onClick = {
                         onApply(
                             FilterOptions(

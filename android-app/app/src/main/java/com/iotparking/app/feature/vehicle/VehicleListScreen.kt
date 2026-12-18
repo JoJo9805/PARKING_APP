@@ -54,6 +54,7 @@ import com.iotparking.app.core.designsystem.component.ErrorDialog
 import com.iotparking.app.core.designsystem.component.LoadingOverlay
 import com.iotparking.app.core.domain.model.Vehicle
 import com.iotparking.app.core.domain.model.VehicleType
+import com.iotparking.app.core.i18n.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -89,15 +90,18 @@ fun VehicleListScreen(
                 onClick = onNavigateToAddVehicle,
                 containerColor = MaterialTheme.colorScheme.primary
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Thêm xe", tint = Color.White)
+                Icon(Icons.Default.Add, contentDescription = tr("Thêm xe", "Add vehicle"), tint = Color.White)
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
     ) { paddingValues ->
         if (uiState.vehicles.isEmpty()) {
             EmptyState(
-                title = "Chưa có phương tiện nào",
-                description = "Hãy thêm phương tiện để hệ thống AI camera tự động nhận diện biển số khi xe vào bãi.",
+                title = tr("Chưa có phương tiện nào", "No Vehicles Yet"),
+                description = tr(
+                    "Hãy thêm phương tiện để hệ thống AI camera tự động nhận diện biển số khi xe vào bãi.",
+                    "Add a vehicle so the AI gate camera automatically recognizes your license plate on entry."
+                ),
                 icon = Icons.Default.DirectionsCar,
                 modifier = Modifier
                     .fillMaxSize()
@@ -125,10 +129,13 @@ fun VehicleListScreen(
 
         vehicleToDelete?.let { v ->
             ConfirmDialog(
-                title = "Xóa phương tiện",
-                message = "Bạn có chắc chắn muốn xóa xe ${v.plateDisplay} (${v.nickname}) khỏi tài khoản?",
-                confirmText = "Xóa",
-                cancelText = "Hủy",
+                title = tr("Xóa phương tiện", "Delete Vehicle"),
+                message = tr(
+                    "Bạn có chắc chắn muốn xóa xe ${v.plateDisplay} (${v.nickname}) khỏi tài khoản?",
+                    "Are you sure you want to remove ${v.plateDisplay} (${v.nickname}) from your account?"
+                ),
+                confirmText = tr("Xóa", "Delete"),
+                cancelText = tr("Hủy", "Cancel"),
                 isDestructive = true,
                 onConfirm = {
                     val p = v.plateNormalized
@@ -195,7 +202,7 @@ private fun VehicleCard(
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "Mặc định",
+                                    text = tr("Mặc định", "Default"),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -204,7 +211,10 @@ private fun VehicleCard(
                     }
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "${vehicle.nickname} • Chuẩn hóa: ${vehicle.plateNormalized}",
+                        text = tr(
+                            "${vehicle.nickname} • Chuẩn hóa: ${vehicle.plateNormalized}",
+                            "${vehicle.nickname} • Normalized: ${vehicle.plateNormalized}"
+                        ),
                         style = MaterialTheme.typography.bodySmall,
                         color = MaterialTheme.colorScheme.onSurfaceVariant
                     )
@@ -214,7 +224,7 @@ private fun VehicleCard(
             IconButton(onClick = onDelete) {
                 Icon(
                     imageVector = Icons.Default.Delete,
-                    contentDescription = "Xóa xe",
+                    contentDescription = tr("Xóa xe", "Delete vehicle"),
                     tint = MaterialTheme.colorScheme.error
                 )
             }

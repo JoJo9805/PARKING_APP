@@ -34,6 +34,7 @@ import androidx.glance.text.TextStyle
 import androidx.glance.unit.ColorProvider
 import com.iotparking.app.MainActivity
 import com.iotparking.app.R
+import com.iotparking.app.core.i18n.trLocale
 import com.iotparking.app.core.notification.ActionReceiver
 
 class ParkingGlanceWidget : GlanceAppWidget() {
@@ -46,6 +47,8 @@ class ParkingGlanceWidget : GlanceAppWidget() {
             val slotCode = prefs[ParkingWidgetStateHelper.KEY_SLOT_CODE] ?: ""
             val timeInfo = prefs[ParkingWidgetStateHelper.KEY_TIME_INFO] ?: ""
             val sessionId = prefs[ParkingWidgetStateHelper.KEY_SESSION_ID] ?: ""
+            val biometricEnabled = prefs[ParkingWidgetStateHelper.KEY_BIOMETRIC_ENABLED] ?: true
+            val locale = prefs[ParkingWidgetStateHelper.KEY_LOCALE] ?: "vi"
 
             val openAppIntent = Intent(context, MainActivity::class.java).apply {
                 flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
@@ -55,10 +58,24 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                 }
             }
 
+            val biometricConfirmExitIntent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                data = Uri.parse("iotparking://widget/biometric_exit/$sessionId")
+                putExtra("navigate_to", "active_session")
+                putExtra("session_id", sessionId)
+                putExtra("biometric_confirm_exit_session_id", sessionId)
+            }
+
             val confirmOrRequestExitIntent = Intent(context, ActionReceiver::class.java).apply {
                 action = ActionReceiver.ACTION_CONFIRM_EXIT
                 data = Uri.parse("iotparking://widget/confirm_exit/$sessionId")
                 putExtra(ActionReceiver.EXTRA_SESSION_ID, sessionId)
+            }
+
+            val exitButtonAction = if (biometricEnabled) {
+                actionStartActivity(biometricConfirmExitIntent)
+            } else {
+                actionSendBroadcast(confirmOrRequestExitIntent)
             }
 
             val cancelExitIntent = Intent(context, ActionReceiver::class.java).apply {
@@ -95,7 +112,7 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
                                         Text(
-                                            text = "CHỜ LỆNH RA CỔNG",
+                                            text = trLocale(locale, "CHỜ LỆNH RA CỔNG", "WAITING AT EXIT"),
                                             style = TextStyle(color = ColorProvider(Color(0xFFDC2626)), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         )
                                     }
@@ -104,11 +121,11 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                         Box(
                                             modifier = GlanceModifier
                                                 .background(ImageProvider(R.drawable.widget_btn_danger))
-                                                .clickable(actionSendBroadcast(confirmOrRequestExitIntent))
+                                                .clickable(exitButtonAction)
                                                 .padding(horizontal = 12.dp, vertical = 5.dp)
                                         ) {
                                             Text(
-                                                text = "Mở cổng",
+                                                text = trLocale(locale, "Mở cổng", "Open gate"),
                                                 style = TextStyle(color = ColorProvider(Color(0xFFFFFFFF)), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             )
                                         }
@@ -116,20 +133,22 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                 }
                                 Spacer(modifier = GlanceModifier.height(6.dp))
                                 Text(
-                                    text = lotName.ifBlank { "Xe đang chờ tại Cổng RA" },
+                                    text = lotName.ifBlank { trLocale(locale, "Xe đang chờ tại Cổng RA", "Vehicle waiting at Exit Gate") },
                                     maxLines = 1,
                                     style = TextStyle(color = ColorProvider(Color(0xFF0F172A)), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 )
                                 Spacer(modifier = GlanceModifier.height(2.dp))
                                 if (slotCode.isNotBlank()) {
                                     Text(
-                                        text = "Biển số: $slotCode",
+                                        text = "${trLocale(locale, "Biển số:", "Plate:")} $slotCode",
                                         style = TextStyle(color = ColorProvider(Color(0xFF475569)), fontSize = 12.sp)
                                     )
                                     Spacer(modifier = GlanceModifier.height(2.dp))
                                 }
                                 Text(
-                                    text = timeInfo.ifBlank { "Chưa có lệnh ra • Bấm Mở cổng" },
+                                    text = timeInfo.ifBlank {
+                                        trLocale(locale, "Chưa có lệnh ra • Bấm Mở cổng", "No exit command • Tap Open gate")
+                                    },
                                     style = TextStyle(color = ColorProvider(Color(0xFFDC2626)), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 )
                             }
@@ -146,7 +165,7 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
                                         Text(
-                                            text = "LỆNH RA CỔNG",
+                                            text = trLocale(locale, "LỆNH RA CỔNG", "EXIT ACTIVE"),
                                             style = TextStyle(color = ColorProvider(Color(0xFF1D4ED8)), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         )
                                     }
@@ -159,7 +178,7 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                                         ) {
                                             Text(
-                                                text = "Hủy lệnh",
+                                                text = trLocale(locale, "Hủy lệnh", "Cancel"),
                                                 style = TextStyle(color = ColorProvider(Color(0xFF475569)), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             )
                                         }
@@ -174,13 +193,15 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                 Spacer(modifier = GlanceModifier.height(2.dp))
                                 if (slotCode.isNotBlank()) {
                                     Text(
-                                        text = "Biển số: $slotCode",
+                                        text = "${trLocale(locale, "Biển số:", "Plate:")} $slotCode",
                                         style = TextStyle(color = ColorProvider(Color(0xFF475569)), fontSize = 12.sp)
                                     )
                                     Spacer(modifier = GlanceModifier.height(2.dp))
                                 }
                                 Text(
-                                    text = timeInfo.ifBlank { "Lệnh ra hiệu lực 5 phút • Lái xe ra Cổng RA" },
+                                    text = timeInfo.ifBlank {
+                                        trLocale(locale, "Lệnh ra hiệu lực 5 phút • Lái xe ra Cổng RA", "Exit active 5 min • Drive to Exit Gate")
+                                    },
                                     style = TextStyle(color = ColorProvider(Color(0xFF15803D)), fontSize = 12.sp, fontWeight = FontWeight.Bold)
                                 )
                             }
@@ -193,7 +214,7 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                         .padding(horizontal = 10.dp, vertical = 4.dp)
                                 ) {
                                     Text(
-                                        text = "ĐANG GIỮ CHỖ",
+                                        text = trLocale(locale, "ĐANG GIỮ CHỖ", "RESERVED"),
                                         style = TextStyle(color = ColorProvider(Color(0xFFB45309)), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                     )
                                 }
@@ -206,7 +227,7 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                 Row(verticalAlignment = Alignment.CenterVertically) {
                                     if (slotCode.isNotBlank()) {
                                         Text(
-                                            text = "Biển số: $slotCode",
+                                            text = "${trLocale(locale, "Biển số:", "Plate:")} $slotCode",
                                             style = TextStyle(color = ColorProvider(Color(0xFF475569)), fontSize = 13.sp)
                                         )
                                         Spacer(modifier = GlanceModifier.width(12.dp))
@@ -230,7 +251,7 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                             .padding(horizontal = 10.dp, vertical = 4.dp)
                                     ) {
                                         Text(
-                                            text = "XE ĐANG ĐỖ",
+                                            text = trLocale(locale, "XE ĐANG ĐỖ", "PARKING"),
                                             style = TextStyle(color = ColorProvider(Color(0xFF15803D)), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                         )
                                     }
@@ -239,11 +260,11 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                         Box(
                                             modifier = GlanceModifier
                                                 .background(ImageProvider(R.drawable.widget_btn_primary))
-                                                .clickable(actionSendBroadcast(confirmOrRequestExitIntent))
+                                                .clickable(exitButtonAction)
                                                 .padding(horizontal = 10.dp, vertical = 5.dp)
                                         ) {
                                             Text(
-                                                text = "Xin ra bãi",
+                                                text = trLocale(locale, "Xin ra bãi", "Exit now"),
                                                 style = TextStyle(color = ColorProvider(Color(0xFFFFFFFF)), fontSize = 11.sp, fontWeight = FontWeight.Bold)
                                             )
                                         }
@@ -258,7 +279,7 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                 Spacer(modifier = GlanceModifier.height(2.dp))
                                 if (slotCode.isNotBlank()) {
                                     Text(
-                                        text = "Biển số: $slotCode",
+                                        text = "${trLocale(locale, "Biển số:", "Plate:")} $slotCode",
                                         style = TextStyle(color = ColorProvider(Color(0xFF475569)), fontSize = 12.sp)
                                     )
                                     Spacer(modifier = GlanceModifier.height(2.dp))
@@ -285,12 +306,12 @@ class ParkingGlanceWidget : GlanceAppWidget() {
                                 }
                                 Spacer(modifier = GlanceModifier.height(6.dp))
                                 Text(
-                                    text = "Không có xe đang đỗ",
+                                    text = trLocale(locale, "Không có xe đang đỗ", "No active session"),
                                     style = TextStyle(color = ColorProvider(Color(0xFF0F172A)), fontSize = 15.sp, fontWeight = FontWeight.Bold)
                                 )
                                 Spacer(modifier = GlanceModifier.height(4.dp))
                                 Text(
-                                    text = "Chạm để tìm bãi đỗ xe",
+                                    text = trLocale(locale, "Chạm để tìm bãi đỗ xe", "Tap to find parking"),
                                     style = TextStyle(color = ColorProvider(Color(0xFF475569)), fontSize = 12.sp)
                                 )
                             }

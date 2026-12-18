@@ -54,6 +54,9 @@ import com.iotparking.app.core.designsystem.component.ActiveBanner
 import com.iotparking.app.core.designsystem.component.EmptyState
 import com.iotparking.app.core.designsystem.component.OfflineBanner
 import com.iotparking.app.core.domain.model.Lot
+import com.iotparking.app.core.i18n.LocalAppLocale
+import com.iotparking.app.core.i18n.tr
+import com.iotparking.app.core.i18n.trLocale
 import kotlinx.coroutines.launch
 import org.osmdroid.tileprovider.tilesource.XYTileSource
 import org.osmdroid.util.GeoPoint
@@ -71,6 +74,7 @@ fun HomeScreen(
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val context = LocalContext.current
+    val locale = LocalAppLocale.current
     val lifecycleOwner = LocalLifecycleOwner.current
 
     // Tọa độ mặc định tại Hà Nội (khu vực Đại Cồ Việt) hoặc vị trí người dùng
@@ -146,7 +150,7 @@ fun HomeScreen(
         }
     }
 
-    LaunchedEffect(uiState.filteredLots, uiState.userLocation) {
+    LaunchedEffect(uiState.filteredLots, uiState.userLocation, locale) {
         mapView.overlays.removeAll { it is Marker }
         uiState.filteredLots
             .filter { it.latitude != 0.0 || it.longitude != 0.0 }
@@ -154,7 +158,11 @@ fun HomeScreen(
                 val marker = Marker(mapView).apply {
                     position = GeoPoint(lot.latitude, lot.longitude)
                     title = lot.name
-                    snippet = "Còn ${lot.availableSlots}/${lot.totalSlots} chỗ • ${lot.pricePerBlock}đ/${lot.blockMinutes}p"
+                    snippet = trLocale(
+                        locale,
+                        "Còn ${lot.availableSlots}/${lot.totalSlots} chỗ • ${lot.pricePerBlock}đ/${lot.blockMinutes}p",
+                        "${lot.availableSlots}/${lot.totalSlots} slots left • ${lot.pricePerBlock}đ/${lot.blockMinutes}m"
+                    )
                     setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
                     setOnMarkerClickListener { clickedMarker, map ->
                         viewModel.onLotSelected(lot)
@@ -169,7 +177,7 @@ fun HomeScreen(
         uiState.userLocation?.let { loc ->
             val userMarker = Marker(mapView).apply {
                 position = GeoPoint(loc.latitude, loc.longitude)
-                title = "Vị trí của tôi"
+                title = trLocale(locale, "Vị trí của tôi", "My Location")
                 setAnchor(Marker.ANCHOR_CENTER, Marker.ANCHOR_BOTTOM)
             }
             mapView.overlays.add(userMarker)
@@ -202,13 +210,16 @@ fun HomeScreen(
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Text(
-                        text = "Bãi đỗ xe gần bạn (${uiState.filteredLots.size})",
+                        text = tr(
+                            "Bãi đỗ xe gần bạn (${uiState.filteredLots.size})",
+                            "Parking Lots Near You (${uiState.filteredLots.size})"
+                        ),
                         style = MaterialTheme.typography.titleMedium,
                         modifier = Modifier.padding(vertical = 8.dp)
                     )
                     if (hasActiveFilter) {
                         TextButton(onClick = { viewModel.applyFilterOptions(FilterOptions()) }) {
-                            Text("Xóa lọc")
+                            Text(tr("Xóa lọc", "Clear Filters"))
                         }
                     }
                 }
@@ -216,15 +227,15 @@ fun HomeScreen(
                 if (hasActiveFilter) {
                     val activeDesc = buildList {
                         val sortLabel = when (uiState.filters.sortBy) {
-                            SortOption.NEAREST -> "Gần nhất"
-                            SortOption.CHEAPEST -> "Giá rẻ nhất"
-                            SortOption.MOST_AVAILABLE -> "Nhiều chỗ nhất"
+                            SortOption.NEAREST -> tr("Gần nhất", "Nearest")
+                            SortOption.CHEAPEST -> tr("Giá rẻ nhất", "Cheapest")
+                            SortOption.MOST_AVAILABLE -> tr("Nhiều chỗ nhất", "Most Available")
                         }
-                        add("Sắp xếp: $sortLabel")
-                        uiState.filters.maxPrice?.let { add("≤ ${it}đ/30p") }
-                        if (uiState.filters.onlyAvailable) add("Còn chỗ")
-                        if (uiState.filters.hasRoof == true) add("Có mái che")
-                        if (uiState.filters.hasEv == true) add("Có sạc EV")
+                        add(tr("Sắp xếp: $sortLabel", "Sort: $sortLabel"))
+                        uiState.filters.maxPrice?.let { add(tr("≤ ${it}đ/30p", "≤ ${it}đ/30m")) }
+                        if (uiState.filters.onlyAvailable) add(tr("Còn chỗ", "Available only"))
+                        if (uiState.filters.hasRoof == true) add(tr("Có mái che", "Covered"))
+                        if (uiState.filters.hasEv == true) add(tr("Có sạc EV", "EV Charging"))
                     }.joinToString(" • ")
 
                     Text(
@@ -237,8 +248,11 @@ fun HomeScreen(
 
                 if (uiState.filteredLots.isEmpty()) {
                     EmptyState(
-                        title = "Không tìm thấy bãi đỗ xe",
-                        description = "Thử thay đổi từ khóa hoặc bộ lọc tìm kiếm",
+                        title = tr("Không tìm thấy bãi đỗ xe", "No Parking Lots Found"),
+                        description = tr(
+                            "Thử thay đổi từ khóa hoặc bộ lọc tìm kiếm",
+                            "Try changing your search keyword or filters"
+                        ),
                         modifier = Modifier.padding(vertical = 24.dp)
                     )
                 } else {
@@ -277,8 +291,8 @@ fun HomeScreen(
                 // Active Reservation Banner
                 uiState.activeReservation?.let { res ->
                     ActiveBanner(
-                        title = "Đang giữ chỗ tại ${res.lotName}",
-                        subtitle = "Ô đỗ ${res.slotId} • Chạm để xem chi tiết",
+                        title = tr("Đang giữ chỗ tại ${res.lotName}", "Reserved at ${res.lotName}"),
+                        subtitle = tr("Ô đỗ ${res.slotId} • Chạm để xem chi tiết", "Slot ${res.slotId} • Tap for details"),
                         isReservation = true,
                         onClick = { onNavigateToActiveReservation(res.id) }
                     )
@@ -289,8 +303,12 @@ fun HomeScreen(
                     val slotLabel = session.actualSlotId?.takeIf { it.isNotBlank() }
                         ?: session.assignedSlotId?.takeIf { it.isNotBlank() }
                     ActiveBanner(
-                        title = "Xe đang đỗ tại ${session.lotName}",
-                        subtitle = if (slotLabel != null) "Ô đỗ $slotLabel • Chạm để xem" else "Biển số ${session.plateDisplay} • Chạm để xem",
+                        title = tr("Xe đang đỗ tại ${session.lotName}", "Parking at ${session.lotName}"),
+                        subtitle = if (slotLabel != null) {
+                            tr("Ô đỗ $slotLabel • Chạm để xem", "Slot $slotLabel • Tap to view")
+                        } else {
+                            tr("Biển số ${session.plateDisplay} • Chạm để xem", "Plate ${session.plateDisplay} • Tap to view")
+                        },
                         isReservation = false,
                         onClick = { onNavigateToActiveSession(session.id) }
                     )
@@ -305,13 +323,13 @@ fun HomeScreen(
                     OutlinedTextField(
                         value = uiState.searchQuery,
                         onValueChange = viewModel::onSearchQueryChanged,
-                        placeholder = { Text("Tìm kiếm bãi đỗ xe, địa chỉ...") },
+                        placeholder = { Text(tr("Tìm kiếm bãi đỗ xe, địa chỉ...", "Search parking lots, address...")) },
                         leadingIcon = {
                             Icon(Icons.Default.Search, contentDescription = null)
                         },
                         trailingIcon = {
                             IconButton(onClick = { viewModel.setFilterSheetVisible(true) }) {
-                                Icon(Icons.Default.FilterList, contentDescription = "Bộ lọc")
+                                Icon(Icons.Default.FilterList, contentDescription = tr("Bộ lọc", "Filters"))
                             }
                         },
                         singleLine = true,
@@ -339,7 +357,7 @@ fun HomeScreen(
                     .padding(end = 16.dp, bottom = 240.dp),
                 containerColor = MaterialTheme.colorScheme.surface
             ) {
-                Icon(Icons.Default.MyLocation, contentDescription = "Vị trí của tôi")
+                Icon(Icons.Default.MyLocation, contentDescription = tr("Vị trí của tôi", "My Location"))
             }
 
             // Filter Bottom Sheet

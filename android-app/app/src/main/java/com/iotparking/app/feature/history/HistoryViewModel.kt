@@ -105,7 +105,7 @@ class HistoryViewModel @Inject constructor(
                             totalTrips = sessions.size,
                             totalSpent = sessions.sumOf { it.amountCharged ?: it.fee ?: 0L },
                             averageDurationMinutes = if (sessions.isNotEmpty()) sessions.sumOf { it.durationMin ?: 0 } / sessions.size else 0,
-                            isLoading = false
+                            isLoading = if (sessionId != null) state.isLoading else false
                         )
                     }
                 }

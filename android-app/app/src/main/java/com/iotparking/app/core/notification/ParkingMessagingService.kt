@@ -135,6 +135,7 @@ class ParkingMessagingService : FirebaseMessagingService() {
         val depositRefund = data["depositRefund"] ?: "0"
 
         // 1. Tắt Ongoing Notification
+        ongoingSessionNotifier.markSessionClosed(sessionId)
         ongoingSessionNotifier.cancel()
 
         // 2. Dựng thông báo xe ra kèm nút mở hóa đơn
@@ -169,7 +170,6 @@ class ParkingMessagingService : FirebaseMessagingService() {
 
         // 3. Cập nhật Widget
         scope.launch { ongoingSessionNotifier.reconcile() }
-        ParkingWidgetReceiver.update(this)
     }
 
     private fun handleExitWaitingConfirm(data: Map<String, String>) {

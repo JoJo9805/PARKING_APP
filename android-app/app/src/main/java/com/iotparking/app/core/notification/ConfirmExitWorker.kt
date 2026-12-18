@@ -39,6 +39,7 @@ class ConfirmExitWorker @AssistedInject constructor(
                 val title: String
                 val body: String
                 if (autoOpenedGate) {
+                    ongoingSessionNotifier.markSessionClosed(sessionId)
                     ongoingSessionNotifier.cancel()
                     ongoingSessionNotifier.reconcile()
                     title = "Đã xác nhận mở Cổng RA"

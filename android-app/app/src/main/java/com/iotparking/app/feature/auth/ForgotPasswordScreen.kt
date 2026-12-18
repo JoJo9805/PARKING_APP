@@ -39,6 +39,8 @@ import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.LoadingOverlay
 import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.designsystem.component.ParkingTextField
+import com.iotparking.app.core.i18n.LocalAppLocale
+import com.iotparking.app.core.i18n.trLocale
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -47,12 +49,19 @@ fun ForgotPasswordScreen(
     onNavigateBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val locale = LocalAppLocale.current
     val focusManager = LocalFocusManager.current
     val snackbarHostState = remember { SnackbarHostState() }
 
     LaunchedEffect(uiState.resetEmailSent) {
         if (uiState.resetEmailSent) {
-            snackbarHostState.showSnackbar("Email khôi phục mật khẩu đã được gửi!")
+            snackbarHostState.showSnackbar(
+                trLocale(
+                    locale,
+                    "Email khôi phục mật khẩu đã được gửi!",
+                    "Password reset email has been sent!"
+                )
+            )
         }
     }
 

@@ -43,6 +43,7 @@ import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.EmptyState
 import com.iotparking.app.core.designsystem.theme.SuccessGreen
 import com.iotparking.app.core.domain.model.Session
+import com.iotparking.app.core.i18n.tr
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -62,7 +63,7 @@ fun HistoryScreen(
                 title = { Text(stringResource(R.string.history_title)) },
                 actions = {
                     IconButton(onClick = onNavigateToStatistics) {
-                        Icon(Icons.Default.BarChart, contentDescription = "Thống kê chi tiêu")
+                        Icon(Icons.Default.BarChart, contentDescription = tr("Thống kê chi tiêu", "Spending Statistics"))
                     }
                 }
             )
@@ -96,7 +97,7 @@ fun HistoryScreen(
                         FilterChip(
                             selected = uiState.selectedVehiclePlate == null,
                             onClick = { viewModel.selectVehicleFilter(null) },
-                            label = { Text("Tất cả xe") }
+                            label = { Text(tr("Tất cả xe", "All Vehicles")) }
                         )
                         uiState.vehicles.forEach { vehicle ->
                             FilterChip(
@@ -110,8 +111,11 @@ fun HistoryScreen(
 
                 if (uiState.filteredSessions.isEmpty()) {
                     EmptyState(
-                        title = "Chưa có lịch sử đỗ xe",
-                        description = "Các chuyến đỗ xe hoàn tất sẽ hiển thị tại đây kèm hóa đơn chi tiết.",
+                        title = tr("Chưa có lịch sử đỗ xe", "No Parking History"),
+                        description = tr(
+                            "Các chuyến đỗ xe hoàn tất sẽ hiển thị tại đây kèm hóa đơn chi tiết.",
+                            "Completed parking sessions and invoices will appear here."
+                        ),
                         modifier = Modifier.fillMaxSize()
                     )
                 } else {
@@ -176,20 +180,26 @@ private fun HistorySessionCard(
                 }
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "${session.lotName} • Ô ${session.actualSlotId ?: session.assignedSlotId ?: ""}",
+                    text = session.lotName,
                     style = MaterialTheme.typography.bodyMedium,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 Spacer(modifier = Modifier.height(4.dp))
                 Text(
-                    text = "$entryDateStr - $exitDateStr (${session.durationMin ?: 0} phút)",
+                    text = tr(
+                        "$entryDateStr - $exitDateStr (${session.durationMin ?: 0} phút)",
+                        "$entryDateStr - $exitDateStr (${session.durationMin ?: 0} min)"
+                    ),
                     style = MaterialTheme.typography.bodySmall,
                     color = MaterialTheme.colorScheme.onSurfaceVariant
                 )
                 if ((session.depositRefund ?: 0L) > 0L) {
                     Spacer(modifier = Modifier.height(2.dp))
                     Text(
-                        text = "Đã hoàn cọc dư: +${session.depositRefund}đ",
+                        text = tr(
+                            "Đã hoàn cọc dư: +${session.depositRefund}đ",
+                            "Deposit refund: +${session.depositRefund}đ"
+                        ),
                         style = MaterialTheme.typography.labelSmall,
                         color = SuccessGreen
                     )
@@ -205,7 +215,7 @@ private fun HistorySessionCard(
                 Spacer(modifier = Modifier.height(6.dp))
                 Icon(
                     imageVector = Icons.Default.ChevronRight,
-                    contentDescription = "Chi tiết",
+                    contentDescription = tr("Chi tiết", "Details"),
                     tint = MaterialTheme.colorScheme.onSurfaceVariant
                 )
             }

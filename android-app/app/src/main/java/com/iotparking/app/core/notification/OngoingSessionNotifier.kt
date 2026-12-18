@@ -14,6 +14,7 @@ import androidx.datastore.preferences.core.stringPreferencesKey
 import com.google.firebase.auth.FirebaseAuth
 import com.iotparking.app.MainActivity
 import com.iotparking.app.R
+import com.iotparking.app.core.data.datasource.PreferencesDataStore
 import com.iotparking.app.core.data.repository.ParkingApiClient
 import com.iotparking.app.core.data.repository.booleanValue
 import com.iotparking.app.core.data.repository.intValue
@@ -23,6 +24,7 @@ import com.iotparking.app.core.data.repository.stringValue
 import com.iotparking.app.core.data.repository.urlPathSegment
 import com.iotparking.app.core.domain.FeeCalculator
 import com.iotparking.app.core.domain.TimeOffsetProvider
+import com.iotparking.app.core.i18n.trLocale
 import com.iotparking.app.widget.ParkingWidgetStateHelper
 import dagger.hilt.android.qualifiers.ApplicationContext
 import kotlinx.coroutines.CancellationException
@@ -35,6 +37,8 @@ import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import java.text.NumberFormat
 import java.util.Locale
 import javax.inject.Inject
@@ -55,7 +59,11 @@ class OngoingSessionNotifier @Inject constructor(
 
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val manager: NotificationManager? = context.getSystemService()
+    private val syncMutex = Mutex()
+    private var showJob: Job? = null
     private var exitCountdownJob: Job? = null
+    private var currentActiveSessionId: String? = null
+    private val closedSessionIds = mutableSetOf<String>()
 
     companion object {
         const val NOTIFICATION_ID = 9001
@@ -75,14 +83,17 @@ class OngoingSessionNotifier @Inject constructor(
         return (serverNowMs - at) <= EXIT_WAITING_TIMEOUT_MS
     }
 
-    private fun formatDuration(elapsedMs: Long): String {
+    private fun formatDuration(elapsedMs: Long, locale: String = "vi"): String {
         val totalMinutes = (elapsedMs / 60_000L).coerceAtLeast(0L)
         return when {
-            totalMinutes < 1L -> "< 1 phút"
-            totalMinutes < 60L -> "$totalMinutes phút"
-            else -> "${totalMinutes / 60L}g ${totalMinutes % 60L}p"
+            totalMinutes < 1L -> trLocale(locale, "< 1 phút", "< 1 min")
+            totalMinutes < 60L -> trLocale(locale, "$totalMinutes phút", "$totalMinutes min")
+            else -> trLocale(locale, "${totalMinutes / 60L}g ${totalMinutes % 60L}p", "${totalMinutes / 60L}h ${totalMinutes % 60L}m")
         }
     }
+
+    private suspend fun currentLocale(): String =
+        dataStore.data.map { it[PreferencesDataStore.KEY_LOCALE] ?: "vi" }.first()
 
     private fun formatVnd(amount: Long): String {
         val nf = NumberFormat.getNumberInstance(Locale("vi", "VN"))
@@ -99,6 +110,55 @@ class OngoingSessionNotifier @Inject constructor(
         exitCountdownJob = null
     }
 
+    fun markSessionClosed(sessionId: String?) {
+        if (!sessionId.isNullOrBlank()) {
+            synchronized(closedSessionIds) {
+                closedSessionIds.add(sessionId)
+            }
+        }
+        showJob?.cancel()
+        showJob = null
+        stopExitCountdown()
+    }
+
+    private suspend fun isBiometricEnabled(): Boolean =
+        dataStore.data.map { it[PreferencesDataStore.KEY_BIOMETRIC_ENABLED] ?: true }.first()
+
+    private fun buildConfirmExitPendingIntent(
+        requestCode: Int,
+        sessionId: String,
+        biometricEnabled: Boolean,
+        source: String
+    ): PendingIntent {
+        return if (biometricEnabled) {
+            val intent = Intent(context, MainActivity::class.java).apply {
+                flags = Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
+                data = Uri.parse("iotparking://$source/biometric_exit/$sessionId")
+                putExtra("navigate_to", "active_session")
+                putExtra("session_id", sessionId)
+                putExtra("biometric_confirm_exit_session_id", sessionId)
+            }
+            PendingIntent.getActivity(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        } else {
+            val intent = Intent(context, ActionReceiver::class.java).apply {
+                action = ActionReceiver.ACTION_CONFIRM_EXIT
+                data = Uri.parse("iotparking://$source/confirm_exit/$sessionId")
+                putExtra(ActionReceiver.EXTRA_SESSION_ID, sessionId)
+            }
+            PendingIntent.getBroadcast(
+                context,
+                requestCode,
+                intent,
+                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            )
+        }
+    }
+
     private fun startExitCountdownLoop(
         sessionId: String,
         lotName: String,
@@ -108,23 +168,42 @@ class OngoingSessionNotifier @Inject constructor(
         stopExitCountdown()
         exitCountdownJob = scope.launch {
             while (isActive) {
-                val remSec = ((exitRequestExpiresAt - timeOffsetProvider.serverNow()) / 1000L)
-                    .coerceAtLeast(0L)
-                if (remSec <= 0L) {
+                delay(5_000L)
+                var expired = false
+                syncMutex.withLock {
+                    val isClosed = synchronized(closedSessionIds) { sessionId in closedSessionIds }
+                    if (!isActive || currentActiveSessionId != sessionId || isClosed) {
+                        return@launch
+                    }
+                    val remSec = ((exitRequestExpiresAt - timeOffsetProvider.serverNow()) / 1000L)
+                        .coerceAtLeast(0L)
+                    if (remSec <= 0L) {
+                        expired = true
+                    } else {
+                        val bioEnabled = isBiometricEnabled()
+                        val locale = currentLocale()
+                        runCatching {
+                            ParkingWidgetStateHelper.updateState(
+                                context = context,
+                                mode = "EXIT_REQUESTED",
+                                lotName = lotName,
+                                slotCode = plateDisplay,
+                                timeInfo = trLocale(
+                                    locale,
+                                    "Còn ${formatCountdown(remSec)} • Lái xe ra Cổng RA",
+                                    "${formatCountdown(remSec)} left • Drive to Exit Gate"
+                                ),
+                                sessionId = sessionId,
+                                biometricEnabled = bioEnabled,
+                                locale = locale
+                            )
+                        }
+                    }
+                }
+                if (expired) {
                     reconcile()
                     break
                 }
-                runCatching {
-                    ParkingWidgetStateHelper.updateState(
-                        context = context,
-                        mode = "EXIT_REQUESTED",
-                        lotName = lotName,
-                        slotCode = plateDisplay,
-                        timeInfo = "Còn ${formatCountdown(remSec)} • Lái xe ra Cổng RA",
-                        sessionId = sessionId
-                    )
-                }
-                delay(5_000L)
             }
         }
     }
@@ -142,17 +221,26 @@ class OngoingSessionNotifier @Inject constructor(
         waitingAtExitGateAt: Long? = null,
         exitRequestExpiresAt: Long? = null
     ) {
-        scope.launch {
-            syncActiveSessionDisplay(
-                sessionId = sessionId,
-                lotName = lotName,
-                plateDisplay = slotCode,
-                entryTimeMillis = entryTimeMillis,
-                estimatedFee = estimatedFee,
-                isWaitingAtExitGate = isWaitingAtExitGate,
-                waitingAtExitGateAt = waitingAtExitGateAt,
-                exitRequestExpiresAt = exitRequestExpiresAt
-            )
+        val alreadyClosed = synchronized(closedSessionIds) { sessionId in closedSessionIds }
+        if (alreadyClosed) return
+
+        showJob?.cancel()
+        showJob = scope.launch {
+            syncMutex.withLock {
+                val closedNow = synchronized(closedSessionIds) { sessionId in closedSessionIds }
+                if (closedNow) return@withLock
+                currentActiveSessionId = sessionId
+                syncActiveSessionDisplay(
+                    sessionId = sessionId,
+                    lotName = lotName,
+                    plateDisplay = slotCode,
+                    entryTimeMillis = entryTimeMillis,
+                    estimatedFee = estimatedFee,
+                    isWaitingAtExitGate = isWaitingAtExitGate,
+                    waitingAtExitGateAt = waitingAtExitGateAt,
+                    exitRequestExpiresAt = exitRequestExpiresAt
+                )
+            }
         }
     }
 
@@ -168,9 +256,11 @@ class OngoingSessionNotifier @Inject constructor(
     ) {
         val serverNow = timeOffsetProvider.serverNow()
         val elapsedMs = (serverNow - entryTimeMillis).coerceAtLeast(0L)
-        val durationText = formatDuration(elapsedMs)
+        val locale = currentLocale()
+        val durationText = formatDuration(elapsedMs, locale)
         val feeText = estimatedFee?.let { formatVnd(it) }
         val activeExitExpiresAt = exitRequestExpiresAt?.takeIf { it > serverNow }
+        val biometricEnabled = isBiometricEnabled()
 
         val titleOverride: String?
         val contentText: String
@@ -188,47 +278,75 @@ class OngoingSessionNotifier @Inject constructor(
                         mode = "EXIT_WAITING",
                         lotName = lotName,
                         slotCode = plateDisplay,
-                        timeInfo = "Chưa có lệnh ra • Bấm Mở cổng",
-                        sessionId = sessionId
+                        timeInfo = trLocale(locale, "Chưa có lệnh ra • Bấm Mở cổng", "No exit command • Tap Open gate"),
+                        sessionId = sessionId,
+                        biometricEnabled = biometricEnabled,
+                        locale = locale
                     )
                 }
                 showExitWaitingAlertIfNeeded(
                     sessionId = sessionId,
                     lotName = lotName,
                     plateDisplay = plateDisplay,
-                    waitingAtExitGateAt = waitingAtExitGateAt
+                    waitingAtExitGateAt = waitingAtExitGateAt,
+                    biometricEnabled = biometricEnabled
                 )
-                titleOverride = "Xe đang chờ tại Cổng RA"
-                contentText = "Biển số $plateDisplay tại $lotName chưa có lệnh ra • Chạm để xác nhận mở barie"
+                titleOverride = trLocale(locale, "Xe đang chờ tại Cổng RA", "Vehicle Waiting at Exit Gate")
+                contentText = trLocale(
+                    locale,
+                    "Biển số $plateDisplay tại $lotName chưa có lệnh ra • Chạm để xác nhận mở barie",
+                    "Plate $plateDisplay at $lotName has no exit command • Tap to open barrier"
+                )
                 countDown = false
                 whenMillis = System.currentTimeMillis() - elapsedMs
-                actionLabel = "Mở Cổng RA ngay"
+                actionLabel = trLocale(locale, "Mở Cổng RA ngay", "Open Exit Gate")
                 actionBroadcast = ActionReceiver.ACTION_CONFIRM_EXIT
             }
             activeExitExpiresAt != null -> {
                 cancelExitWaitingAlert()
                 val remMs = (activeExitExpiresAt - serverNow).coerceAtLeast(0L)
                 val localExpiresAt = System.currentTimeMillis() + remMs
+                val remSec = (remMs / 1000L).coerceAtLeast(0L)
+                runCatching {
+                    ParkingWidgetStateHelper.updateState(
+                        context = context,
+                        mode = "EXIT_REQUESTED",
+                        lotName = lotName,
+                        slotCode = plateDisplay,
+                        timeInfo = trLocale(
+                            locale,
+                            "Còn ${formatCountdown(remSec)} • Lái xe ra Cổng RA",
+                            "${formatCountdown(remSec)} left • Drive to Exit Gate"
+                        ),
+                        sessionId = sessionId,
+                        biometricEnabled = biometricEnabled,
+                        locale = locale
+                    )
+                }
                 startExitCountdownLoop(
                     sessionId = sessionId,
                     lotName = lotName,
                     plateDisplay = plateDisplay,
                     exitRequestExpiresAt = activeExitExpiresAt
                 )
-                titleOverride = "Lệnh ra cổng • $lotName"
-                contentText = "Biển số $plateDisplay • Lái xe ra Cổng RA để tự động mở barie"
+                titleOverride = trLocale(locale, "Lệnh ra cổng • $lotName", "Exit Active • $lotName")
+                contentText = trLocale(
+                    locale,
+                    "Biển số $plateDisplay • Lái xe ra Cổng RA để tự động mở barie",
+                    "Plate $plateDisplay • Drive to the Exit Gate for automatic barrier"
+                )
                 countDown = true
                 whenMillis = localExpiresAt
-                actionLabel = "Hủy lệnh ra"
+                actionLabel = trLocale(locale, "Hủy lệnh ra", "Cancel exit")
                 actionBroadcast = ActionReceiver.ACTION_CANCEL_EXIT
             }
             else -> {
                 cancelExitWaitingAlert()
                 stopExitCountdown()
                 val widgetTimeInfo = if (feeText != null) {
-                    "Thời gian: $durationText • $feeText"
+                    trLocale(locale, "Thời gian: $durationText • $feeText", "Time: $durationText • $feeText")
                 } else {
-                    "Thời gian: $durationText"
+                    trLocale(locale, "Thời gian: $durationText", "Time: $durationText")
                 }
                 runCatching {
                     ParkingWidgetStateHelper.updateState(
@@ -237,18 +355,24 @@ class OngoingSessionNotifier @Inject constructor(
                         lotName = lotName,
                         slotCode = plateDisplay,
                         timeInfo = widgetTimeInfo,
-                        sessionId = sessionId
+                        sessionId = sessionId,
+                        biometricEnabled = biometricEnabled,
+                        locale = locale
                     )
                 }
-                titleOverride = null
+                titleOverride = trLocale(locale, "Đang đỗ tại $lotName", "Parking at $lotName")
                 contentText = if (feeText != null) {
-                    "Thời gian đỗ: $durationText • Phí tạm tính: $feeText"
+                    trLocale(
+                        locale,
+                        "Thời gian đỗ: $durationText • Phí tạm tính: $feeText",
+                        "Duration: $durationText • Estimated fee: $feeText"
+                    )
                 } else {
-                    "Thời gian đỗ: $durationText"
+                    trLocale(locale, "Thời gian đỗ: $durationText", "Duration: $durationText")
                 }
                 countDown = false
                 whenMillis = System.currentTimeMillis() - elapsedMs
-                actionLabel = "Xin ra bãi"
+                actionLabel = trLocale(locale, "Xin ra bãi", "Request exit")
                 actionBroadcast = ActionReceiver.ACTION_CONFIRM_EXIT
             }
         }
@@ -267,7 +391,8 @@ class OngoingSessionNotifier @Inject constructor(
             countDown = countDown,
             titleOverride = titleOverride,
             actionLabel = actionLabel,
-            actionBroadcast = actionBroadcast
+            actionBroadcast = actionBroadcast,
+            biometricEnabled = biometricEnabled
         )
     }
 
@@ -279,7 +404,8 @@ class OngoingSessionNotifier @Inject constructor(
         countDown: Boolean = false,
         titleOverride: String? = null,
         actionLabel: String? = null,
-        actionBroadcast: String? = null
+        actionBroadcast: String? = null,
+        biometricEnabled: Boolean = true
     ) {
 
         // Intent mở ứng dụng tại màn hình phiên đang hoạt động
@@ -327,17 +453,26 @@ class OngoingSessionNotifier @Inject constructor(
             .setSilent(true)
 
         if (!actionLabel.isNullOrBlank() && !actionBroadcast.isNullOrBlank() && sessionId.isNotBlank()) {
-            val actionIntent = Intent(context, ActionReceiver::class.java).apply {
-                action = actionBroadcast
-                data = Uri.parse("iotparking://notif/$actionBroadcast/$sessionId")
-                putExtra(ActionReceiver.EXTRA_SESSION_ID, sessionId)
+            val actionPending = if (actionBroadcast == ActionReceiver.ACTION_CONFIRM_EXIT) {
+                buildConfirmExitPendingIntent(
+                    requestCode = NOTIFICATION_ID + 2,
+                    sessionId = sessionId,
+                    biometricEnabled = biometricEnabled,
+                    source = "notif"
+                )
+            } else {
+                val actionIntent = Intent(context, ActionReceiver::class.java).apply {
+                    action = actionBroadcast
+                    data = Uri.parse("iotparking://notif/$actionBroadcast/$sessionId")
+                    putExtra(ActionReceiver.EXTRA_SESSION_ID, sessionId)
+                }
+                PendingIntent.getBroadcast(
+                    context,
+                    NOTIFICATION_ID + 2,
+                    actionIntent,
+                    PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+                )
             }
-            val actionPending = PendingIntent.getBroadcast(
-                context,
-                NOTIFICATION_ID + 2,
-                actionIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
-            )
             builder.addAction(R.drawable.ic_notification, actionLabel, actionPending)
         }
 
@@ -352,8 +487,25 @@ class OngoingSessionNotifier @Inject constructor(
         lotName: String,
         plateDisplay: String,
         title: String? = null,
-        body: String? = null
+        body: String? = null,
+        biometricEnabled: Boolean? = null,
+        locale: String? = null
     ) {
+        if (biometricEnabled == null || locale == null) {
+            scope.launch {
+                showExitWaitingAlert(
+                    sessionId = sessionId,
+                    lotName = lotName,
+                    plateDisplay = plateDisplay,
+                    title = title,
+                    body = body,
+                    biometricEnabled = biometricEnabled ?: isBiometricEnabled(),
+                    locale = locale ?: currentLocale()
+                )
+            }
+            return
+        }
+
         val openIntent = Intent(context, MainActivity::class.java).apply {
             flags = Intent.FLAG_ACTIVITY_SINGLE_TOP or Intent.FLAG_ACTIVITY_CLEAR_TOP
             putExtra("navigate_to", "active_session")
@@ -366,13 +518,23 @@ class OngoingSessionNotifier @Inject constructor(
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val resolvedTitle = title?.takeIf { it.isNotBlank() } ?: "Xe đang chờ tại Cổng RA"
-        val resolvedBody = body?.takeIf { it.isNotBlank() } ?: buildString {
-            append("Xe ")
-            append(plateDisplay.ifBlank { "của bạn" })
-            if (lotName.isNotBlank()) append(" tại $lotName")
-            append(" đang chờ tại Cổng RA nhưng chưa có lệnh ra. Mở app hoặc bấm bên dưới để xác nhận mở barie.")
-        }
+        val resolvedTitle = title?.takeIf { it.isNotBlank() }
+            ?: trLocale(locale, "Xe đang chờ tại Cổng RA", "Vehicle Waiting at Exit Gate")
+        val resolvedBody = body?.takeIf { it.isNotBlank() } ?: trLocale(
+            locale,
+            buildString {
+                append("Xe ")
+                append(plateDisplay.ifBlank { "của bạn" })
+                if (lotName.isNotBlank()) append(" tại $lotName")
+                append(" đang chờ tại Cổng RA nhưng chưa có lệnh ra. Mở app hoặc bấm bên dưới để xác nhận mở barie.")
+            },
+            buildString {
+                append("Vehicle ")
+                append(plateDisplay.ifBlank { "yours" })
+                if (lotName.isNotBlank()) append(" at $lotName")
+                append(" is waiting at the Exit Gate without an exit command. Open app or tap below to open the barrier.")
+            }
+        )
 
         val builder = NotificationCompat.Builder(context, NotificationChannels.PARKING_EVENTS)
             .setSmallIcon(R.drawable.ic_notification)
@@ -385,19 +547,15 @@ class OngoingSessionNotifier @Inject constructor(
             .setContentIntent(openPending)
 
         if (sessionId.isNotBlank()) {
-            val confirmIntent = Intent(context, ActionReceiver::class.java).apply {
-                action = ActionReceiver.ACTION_CONFIRM_EXIT
-                putExtra(ActionReceiver.EXTRA_SESSION_ID, sessionId)
-            }
-            val confirmPending = PendingIntent.getBroadcast(
-                context,
-                EXIT_WAITING_NOTIFICATION_ID + 1,
-                confirmIntent,
-                PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+            val confirmPending = buildConfirmExitPendingIntent(
+                requestCode = EXIT_WAITING_NOTIFICATION_ID + 1,
+                sessionId = sessionId,
+                biometricEnabled = biometricEnabled,
+                source = "alert"
             )
             builder.addAction(
                 R.drawable.ic_notification,
-                "Mở Cổng RA ngay",
+                trLocale(locale, "Mở Cổng RA ngay", "Open Exit Gate"),
                 confirmPending
             )
         }
@@ -409,7 +567,8 @@ class OngoingSessionNotifier @Inject constructor(
         sessionId: String,
         lotName: String,
         plateDisplay: String,
-        waitingAtExitGateAt: Long?
+        waitingAtExitGateAt: Long?,
+        biometricEnabled: Boolean
     ) {
         val alertKey = "${sessionId}_${waitingAtExitGateAt ?: 0L}"
         val lastAlertKey = dataStore.data
@@ -423,7 +582,8 @@ class OngoingSessionNotifier @Inject constructor(
         showExitWaitingAlert(
             sessionId = sessionId,
             lotName = lotName,
-            plateDisplay = plateDisplay
+            plateDisplay = plateDisplay,
+            biometricEnabled = biometricEnabled
         )
     }
 
@@ -435,6 +595,8 @@ class OngoingSessionNotifier @Inject constructor(
      * Hủy thông báo ongoing và thông báo chờ Cổng RA.
      */
     fun cancel() {
+        showJob?.cancel()
+        showJob = null
         stopExitCountdown()
         manager?.cancel(NOTIFICATION_ID)
         manager?.cancel(EXIT_WAITING_NOTIFICATION_ID)
@@ -467,96 +629,128 @@ class OngoingSessionNotifier @Inject constructor(
      * Gọi khi: mở app, nhận FCM, WorkManager periodic (15 phút).
      */
     suspend fun reconcile() {
-        val uid = auth.currentUser?.uid ?: run {
-            cancel()
-            runCatching { ParkingWidgetStateHelper.updateState(context, mode = "IDLE") }
-            return
-        }
-
-        try {
-            val session = api.get("/api/v1/sessions/me/active").optJSONObject("session")
-            if (session == null) {
+        syncMutex.withLock {
+            val bioEnabled = isBiometricEnabled()
+            val locale = currentLocale()
+            val uid = auth.currentUser?.uid ?: run {
+                currentActiveSessionId?.let { id ->
+                    synchronized(closedSessionIds) { closedSessionIds.add(id) }
+                }
+                currentActiveSessionId = null
                 cancel()
-                clearDismissed()
-
-                val reservation = runCatching {
-                    api.get("/api/v1/reservations/me/active").optJSONObject("reservation")
-                }.getOrNull()
-                if (reservation != null) {
-                    val resLotName = reservation.stringValue("lotName")
-                    val resPlate = reservation.stringValue(
-                        "plateDisplay",
-                        reservation.stringValue("plate")
+                runCatching {
+                    ParkingWidgetStateHelper.updateState(
+                        context = context,
+                        mode = "IDLE",
+                        biometricEnabled = bioEnabled,
+                        locale = locale
                     )
-                    val expiresAt = reservation.longValue("expiresAt", 0L)
-                    val serverNow = timeOffsetProvider.serverNow()
-                    val remMinutes = ((expiresAt - serverNow) / 60_000L).coerceAtLeast(0L)
-                    runCatching {
-                        ParkingWidgetStateHelper.updateState(
-                            context = context,
-                            mode = "RESERVATION",
-                            lotName = resLotName,
-                            slotCode = resPlate,
-                            timeInfo = "Còn $remMinutes phút"
-                        )
-                    }
-                } else {
-                    runCatching { ParkingWidgetStateHelper.updateState(context, mode = "IDLE") }
                 }
                 return
             }
 
-            val sessionId = session.stringValue("id")
-            val lotId = session.stringValue("lotId")
-            val lotName = session.stringValue("lotName")
-            val plateDisplay = session.stringValue(
-                "plateDisplay",
-                session.stringValue("plate", session.stringValue("assignedSlotId"))
-            )
-            val serverNow = timeOffsetProvider.serverNow()
-            val entryMillis = session.longValue("entryTime", serverNow)
-            val depositApplied = session.longValue("depositApplied", 0L)
-            val waitingAtExitGate = session.booleanValue("waitingAtExitGate")
-            val waitingAtExitGateAt = session.nullableLong("waitingAtExitGateAt")
-            val waitingNow = isWaitingAtExitGate(waitingAtExitGate, waitingAtExitGateAt, serverNow)
-            val exitRequested = session.booleanValue("exitRequested")
-            val exitRequestExpiresAt = session.nullableLong("exitRequestExpiresAt")
-            val activeExitExpiresAt = if (exitRequested && exitRequestExpiresAt != null && exitRequestExpiresAt > serverNow) {
-                exitRequestExpiresAt
-            } else {
-                null
+            try {
+                val session = api.get("/api/v1/sessions/me/active").optJSONObject("session")
+                if (session == null) {
+                    currentActiveSessionId?.let { id ->
+                        synchronized(closedSessionIds) { closedSessionIds.add(id) }
+                    }
+                    currentActiveSessionId = null
+                    cancel()
+                    clearDismissed()
+
+                    val reservation = runCatching {
+                        api.get("/api/v1/reservations/me/active").optJSONObject("reservation")
+                    }.getOrNull()
+                    if (reservation != null) {
+                        val resLotName = reservation.stringValue("lotName")
+                        val resPlate = reservation.stringValue(
+                            "plateDisplay",
+                            reservation.stringValue("plate")
+                        )
+                        val expiresAt = reservation.longValue("expiresAt", 0L)
+                        val serverNow = timeOffsetProvider.serverNow()
+                        val remMinutes = ((expiresAt - serverNow) / 60_000L).coerceAtLeast(0L)
+                        runCatching {
+                            ParkingWidgetStateHelper.updateState(
+                                context = context,
+                                mode = "RESERVATION",
+                                lotName = resLotName,
+                                slotCode = resPlate,
+                                timeInfo = trLocale(locale, "Còn $remMinutes phút", "$remMinutes min left"),
+                                biometricEnabled = bioEnabled,
+                                locale = locale
+                            )
+                        }
+                    } else {
+                        runCatching {
+                            ParkingWidgetStateHelper.updateState(
+                                context = context,
+                                mode = "IDLE",
+                                biometricEnabled = bioEnabled,
+                                locale = locale
+                            )
+                        }
+                    }
+                    return
+                }
+
+                val sessionId = session.stringValue("id")
+                synchronized(closedSessionIds) {
+                    closedSessionIds.remove(sessionId)
+                }
+                currentActiveSessionId = sessionId
+                val lotId = session.stringValue("lotId")
+                val lotName = session.stringValue("lotName")
+                val plateDisplay = session.stringValue(
+                    "plateDisplay",
+                    session.stringValue("plate", session.stringValue("assignedSlotId"))
+                )
+                val serverNow = timeOffsetProvider.serverNow()
+                val entryMillis = session.longValue("entryTime", serverNow)
+                val depositApplied = session.longValue("depositApplied", 0L)
+                val waitingAtExitGate = session.booleanValue("waitingAtExitGate")
+                val waitingAtExitGateAt = session.nullableLong("waitingAtExitGateAt")
+                val waitingNow = isWaitingAtExitGate(waitingAtExitGate, waitingAtExitGateAt, serverNow)
+                val exitRequested = session.booleanValue("exitRequested")
+                val exitRequestExpiresAt = session.nullableLong("exitRequestExpiresAt")
+                val activeExitExpiresAt = if (exitRequested && exitRequestExpiresAt != null && exitRequestExpiresAt > serverNow) {
+                    exitRequestExpiresAt
+                } else {
+                    null
+                }
+
+                val lotJson = if (lotId.isNotBlank()) {
+                    runCatching { api.get("/api/v1/lots/${lotId.urlPathSegment()}") }.getOrNull()
+                } else null
+                val graceMinutes = lotJson?.intValue("graceMinutes", 0) ?: 0
+                val blockMinutes = lotJson?.intValue("blockMinutes", 60) ?: 60
+                val pricePerBlock = lotJson?.longValue("pricePerBlock", 20_000L) ?: 20_000L
+
+                val feeResult = FeeCalculator.calculateRealTimeFee(
+                    entryTimeMs = entryMillis,
+                    currentTimeMs = serverNow,
+                    graceMinutes = graceMinutes,
+                    blockMinutes = blockMinutes,
+                    pricePerBlock = pricePerBlock,
+                    depositApplied = depositApplied
+                )
+
+                syncActiveSessionDisplay(
+                    sessionId = sessionId,
+                    lotName = lotName,
+                    plateDisplay = plateDisplay,
+                    entryTimeMillis = entryMillis,
+                    estimatedFee = feeResult.fee,
+                    isWaitingAtExitGate = waitingNow,
+                    waitingAtExitGateAt = waitingAtExitGateAt,
+                    exitRequestExpiresAt = activeExitExpiresAt
+                )
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Exception) {
+                android.util.Log.w("OngoingSessionNotifier", "Unable to reconcile active session notification.", error)
             }
-
-            val lotJson = if (lotId.isNotBlank()) {
-                runCatching { api.get("/api/v1/lots/${lotId.urlPathSegment()}") }.getOrNull()
-            } else null
-            val graceMinutes = lotJson?.intValue("graceMinutes", 0) ?: 0
-            val blockMinutes = lotJson?.intValue("blockMinutes", 60) ?: 60
-            val pricePerBlock = lotJson?.longValue("pricePerBlock", 20_000L) ?: 20_000L
-
-            val feeResult = FeeCalculator.calculateRealTimeFee(
-                entryTimeMs = entryMillis,
-                currentTimeMs = serverNow,
-                graceMinutes = graceMinutes,
-                blockMinutes = blockMinutes,
-                pricePerBlock = pricePerBlock,
-                depositApplied = depositApplied
-            )
-
-            syncActiveSessionDisplay(
-                sessionId = sessionId,
-                lotName = lotName,
-                plateDisplay = plateDisplay,
-                entryTimeMillis = entryMillis,
-                estimatedFee = feeResult.fee,
-                isWaitingAtExitGate = waitingNow,
-                waitingAtExitGateAt = waitingAtExitGateAt,
-                exitRequestExpiresAt = activeExitExpiresAt
-            )
-        } catch (error: CancellationException) {
-            throw error
-        } catch (error: Exception) {
-            android.util.Log.w("OngoingSessionNotifier", "Unable to reconcile active session notification.", error)
         }
     }
 }

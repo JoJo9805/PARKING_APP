@@ -43,6 +43,7 @@ import com.iotparking.app.core.designsystem.component.ErrorDialog
 import com.iotparking.app.core.designsystem.component.LoadingOverlay
 import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.designsystem.component.ParkingTextField
+import com.iotparking.app.core.i18n.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -96,7 +97,7 @@ fun ChangePasswordScreen(
                     newPassword = it
                     passwordMismatch = false
                 },
-                label = "Mật khẩu mới (tối thiểu 6 ký tự)",
+                label = tr("Mật khẩu mới (tối thiểu 6 ký tự)", "New Password (min 6 chars)"),
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                 trailingIcon = {
                     IconButton(onClick = { isPasswordVisible = !isPasswordVisible }) {
@@ -118,11 +119,11 @@ fun ChangePasswordScreen(
                     confirmPassword = it
                     passwordMismatch = false
                 },
-                label = "Xác nhận mật khẩu mới",
+                label = tr("Xác nhận mật khẩu mới", "Confirm New Password"),
                 leadingIcon = { Icon(Icons.Default.Lock, contentDescription = null) },
                 visualTransformation = if (isPasswordVisible) VisualTransformation.None else PasswordVisualTransformation(),
                 isError = passwordMismatch,
-                errorMessage = if (passwordMismatch) "Mật khẩu xác nhận không khớp" else null,
+                errorMessage = if (passwordMismatch) tr("Mật khẩu xác nhận không khớp", "Passwords do not match") else null,
                 keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { focusManager.clearFocus() })
             )
@@ -130,7 +131,7 @@ fun ChangePasswordScreen(
             Spacer(modifier = Modifier.height(28.dp))
 
             ParkingPrimaryButton(
-                text = "Lưu mật khẩu mới",
+                text = tr("Lưu mật khẩu mới", "Save New Password"),
                 enabled = newPassword.length >= 6 && confirmPassword.isNotEmpty(),
                 isLoading = uiState.isLoading,
                 onClick = {

@@ -7,12 +7,14 @@ import com.iotparking.app.core.data.repository.AuthRepository
 import com.iotparking.app.core.data.repository.LotRepository
 import com.iotparking.app.core.data.repository.PaymentMethodRepository
 import com.iotparking.app.core.data.repository.ReservationRepository
+import com.iotparking.app.core.data.repository.SessionRepository
 import com.iotparking.app.core.data.repository.UserRepository
 import com.iotparking.app.core.data.repository.VehicleRepository
 import com.iotparking.app.core.domain.TimeOffsetProvider
 import com.iotparking.app.core.domain.model.Lot
 import com.iotparking.app.core.domain.model.PaymentMethod
 import com.iotparking.app.core.domain.model.Reservation
+import com.iotparking.app.core.domain.model.SessionStatus
 import com.iotparking.app.core.domain.model.Slot
 import com.iotparking.app.core.domain.model.SlotStatus
 import com.iotparking.app.core.domain.model.User
@@ -42,7 +44,8 @@ data class ReservationUiState(
     val isLoading: Boolean = false,
     val errorMessage: String? = null,
     val successReservationId: String? = null,
-    val cancelResultSummary: String? = null
+    val cancelResultSummary: String? = null,
+    val fulfilledSessionId: String? = null
 )
 
 @HiltViewModel
@@ -50,6 +53,7 @@ class ReservationViewModel @Inject constructor(
     private val savedStateHandle: SavedStateHandle,
     private val lotRepository: LotRepository,
     private val reservationRepository: ReservationRepository,
+    private val sessionRepository: SessionRepository,
     private val vehicleRepository: VehicleRepository,
     private val paymentMethodRepository: PaymentMethodRepository,
     private val userRepository: UserRepository,
@@ -66,6 +70,8 @@ class ReservationViewModel @Inject constructor(
     private var pendingRequestId: String?
         get() = savedStateHandle["pendingReservationRequestId"]
         set(value) { savedStateHandle["pendingReservationRequestId"] = value }
+    private var hasLoadedReservation = false
+    private var hasTriggeredFulfilledNavigation = false
 
     private val _uiState = MutableStateFlow(
         ReservationUiState(autoAssignSlot = (slotIdArg == "auto"))
@@ -141,6 +147,7 @@ class ReservationViewModel @Inject constructor(
         // Observe active reservation
         viewModelScope.launch {
             reservationRepository.getActiveReservationStream(uid).collect { res ->
+                hasLoadedReservation = true
                 if (res != null) {
                     val serverNow = timeOffsetProvider.serverNow()
                     val remainingMs = res.expiresAt - serverNow
@@ -154,6 +161,23 @@ class ReservationViewModel @Inject constructor(
                     }
                 } else {
                     _uiState.update { it.copy(activeReservation = null) }
+                }
+            }
+        }
+
+        if (reservationId != null) {
+            viewModelScope.launch {
+                sessionRepository.getActiveSessionStream(uid).collect { session ->
+                    if (!hasTriggeredFulfilledNavigation && session != null && session.status == SessionStatus.ACTIVE) {
+                        val state = _uiState.value
+                        val targetResId = state.activeReservation?.id ?: reservationId
+                        val matchesReservation = !session.reservationId.isNullOrBlank() && session.reservationId == targetResId
+                        val reservationFulfilled = hasLoadedReservation && state.activeReservation == null && state.cancelResultSummary == null
+                        if (matchesReservation || reservationFulfilled) {
+                            hasTriggeredFulfilledNavigation = true
+                            _uiState.update { it.copy(fulfilledSessionId = session.id) }
+                        }
+                    }
                 }
             }
         }
@@ -193,6 +217,10 @@ class ReservationViewModel @Inject constructor(
 
     fun clearCancelResult() {
         _uiState.update { it.copy(cancelResultSummary = null) }
+    }
+
+    fun consumeFulfilledSession() {
+        _uiState.update { it.copy(fulfilledSessionId = null) }
     }
 
     fun confirmReservation() {

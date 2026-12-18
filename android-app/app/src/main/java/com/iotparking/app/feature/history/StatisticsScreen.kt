@@ -40,6 +40,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iotparking.app.R
+import com.iotparking.app.core.i18n.tr
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -69,7 +70,7 @@ fun StatisticsScreen(
                 .verticalScroll(rememberScrollState())
         ) {
             Text(
-                text = "Tổng quan chi tiêu",
+                text = tr("Tổng quan chi tiêu", "Spending Overview"),
                 style = MaterialTheme.typography.titleLarge.copy(fontWeight = FontWeight.Bold)
             )
 
@@ -81,20 +82,20 @@ fun StatisticsScreen(
                 horizontalArrangement = Arrangement.spacedBy(10.dp)
             ) {
                 StatCard(
-                    title = "Tổng chi tiêu",
+                    title = tr("Tổng chi tiêu", "Total Spent"),
                     value = "${uiState.totalSpent}đ",
                     icon = Icons.Default.AttachMoney,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    title = "Số lượt đỗ",
+                    title = tr("Số lượt đỗ", "Total Trips"),
                     value = "${uiState.totalTrips}",
                     icon = Icons.Default.DirectionsCar,
                     modifier = Modifier.weight(1f)
                 )
                 StatCard(
-                    title = "TG đỗ TB",
-                    value = "${uiState.averageDurationMinutes}p",
+                    title = tr("TG đỗ TB", "Avg Duration"),
+                    value = tr("${uiState.averageDurationMinutes}p", "${uiState.averageDurationMinutes}m"),
                     icon = Icons.Default.Timer,
                     modifier = Modifier.weight(1f)
                 )
@@ -111,7 +112,7 @@ fun StatisticsScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Chi tiêu 6 tháng gần nhất",
+                        text = tr("Chi tiêu 6 tháng gần nhất", "Last 6 Months Spending"),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
@@ -125,7 +126,7 @@ fun StatisticsScreen(
                                 modifier = Modifier.fillMaxWidth(),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(text = "Tháng ${stat.monthLabel}", style = MaterialTheme.typography.bodyMedium)
+                                Text(text = tr("Tháng ${stat.monthLabel}", stat.monthLabel), style = MaterialTheme.typography.bodyMedium)
                                 Text(
                                     text = "${stat.totalAmount}đ",
                                     style = MaterialTheme.typography.bodyMedium.copy(fontWeight = FontWeight.Bold),

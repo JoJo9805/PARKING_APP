@@ -47,6 +47,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.EmptyState
 import com.iotparking.app.core.domain.model.Notification
+import com.iotparking.app.core.i18n.tr
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -72,7 +73,7 @@ fun InboxScreen(
                 actions = {
                     if (uiState.notifications.any { !it.read }) {
                         IconButton(onClick = viewModel::markAllAsRead) {
-                            Icon(Icons.Default.DoneAll, contentDescription = "Đọc tất cả")
+                            Icon(Icons.Default.DoneAll, contentDescription = tr("Đọc tất cả", "Mark all as read"))
                         }
                     }
                 }
@@ -85,8 +86,11 @@ fun InboxScreen(
             }
         } else if (uiState.notifications.isEmpty()) {
             EmptyState(
-                title = "Hộp thư trống",
-                description = "Các thông báo xe vào/ra, cảnh báo hết hạn giữ chỗ và thay đổi số dư sẽ hiển thị tại đây.",
+                title = tr("Hộp thư trống", "No Notifications"),
+                description = tr(
+                    "Các thông báo xe vào/ra, cảnh báo hết hạn giữ chỗ và thay đổi số dư sẽ hiển thị tại đây.",
+                    "Entry/exit events, reservation alerts, and billing updates will appear here."
+                ),
                 icon = Icons.Default.Notifications,
                 modifier = Modifier
                     .fillMaxSize()

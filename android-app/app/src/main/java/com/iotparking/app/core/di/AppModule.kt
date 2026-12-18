@@ -40,7 +40,7 @@ object AppModule {
         val auth = FirebaseAuth.getInstance()
         if (BuildConfig.USE_FIREBASE_AUTH_EMULATOR) {
             try {
-                auth.useEmulator(EMULATOR_HOST, 9099)
+                auth.useEmulator(BuildConfig.FIREBASE_AUTH_EMULATOR_HOST, 9099)
             } catch (e: Exception) {
                 // Đã khởi tạo emulator trước đó
             }

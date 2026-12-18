@@ -49,6 +49,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.input.KeyboardCapitalization
@@ -57,7 +58,13 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.EmptyState
+import com.iotparking.app.core.designsystem.component.ErrorDialog
 import com.iotparking.app.core.domain.model.PaymentMethod
+import com.iotparking.app.core.i18n.LocalAppLocale
+import com.iotparking.app.core.i18n.tr
+import com.iotparking.app.core.i18n.trLocale
+import com.iotparking.app.core.security.BiometricAuthHelper
+import com.iotparking.app.core.security.LocalBiometricEnabled
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -66,7 +73,11 @@ fun CardManagementScreen(
     onNavigateBack: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val biometricEnabled = LocalBiometricEnabled.current
+    val locale = LocalAppLocale.current
     var showAddDialog by remember { mutableStateOf(false) }
+    var biometricError by remember { mutableStateOf<String?>(null) }
 
     Scaffold(
         topBar = {
@@ -84,14 +95,17 @@ fun CardManagementScreen(
                 onClick = { showAddDialog = true },
                 containerColor = MaterialTheme.colorScheme.primary
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Thêm thẻ", tint = Color.White)
+                Icon(Icons.Default.Add, contentDescription = tr("Thêm thẻ", "Add card"), tint = Color.White)
             }
         }
     ) { paddingValues ->
         if (uiState.paymentMethods.isEmpty()) {
             EmptyState(
-                title = "Chưa có thẻ nào",
-                description = "Thêm thẻ thanh toán ảo để demo thanh toán tự động khi ra bãi.",
+                title = tr("Chưa có thẻ nào", "No Cards Yet"),
+                description = tr(
+                    "Thêm thẻ thanh toán ảo để demo thanh toán tự động khi ra bãi.",
+                    "Add a virtual payment card to demo automatic exit checkout."
+                ),
                 icon = Icons.Default.CreditCard,
                 modifier = Modifier
                     .fillMaxSize()
@@ -108,8 +122,34 @@ fun CardManagementScreen(
                 items(uiState.paymentMethods, key = { it.id }) { card ->
                     PaymentCardItem(
                         card = card,
-                        onSetDefault = { viewModel.setDefaultPaymentCard(card.id) },
-                        onDelete = { viewModel.deletePaymentCard(card.id) }
+                        onSetDefault = {
+                            BiometricAuthHelper.authenticateOrRun(
+                                context = context,
+                                enabled = biometricEnabled,
+                                title = trLocale(locale, "Xác nhận đổi thẻ mặc định", "Change Default Card"),
+                                subtitle = trLocale(
+                                    locale,
+                                    "Xác thực để đặt ${card.brand} •••• ${card.last4} làm mặc định",
+                                    "Verify to set ${card.brand} •••• ${card.last4} as default"
+                                ),
+                                onSuccess = { viewModel.setDefaultPaymentCard(card.id) },
+                                onError = { biometricError = it }
+                            )
+                        },
+                        onDelete = {
+                            BiometricAuthHelper.authenticateOrRun(
+                                context = context,
+                                enabled = biometricEnabled,
+                                title = trLocale(locale, "Xác nhận xóa thẻ thanh toán", "Delete Payment Card"),
+                                subtitle = trLocale(
+                                    locale,
+                                    "Xác thực để xóa thẻ ${card.brand} •••• ${card.last4}",
+                                    "Verify to delete card ${card.brand} •••• ${card.last4}"
+                                ),
+                                onSuccess = { viewModel.deletePaymentCard(card.id) },
+                                onError = { biometricError = it }
+                            )
+                        }
                     )
                 }
             }
@@ -119,9 +159,30 @@ fun CardManagementScreen(
             AddVirtualCardDialog(
                 onConfirm = { brand, last4, holderName, isDefault ->
                     showAddDialog = false
-                    viewModel.addPaymentCard(brand, last4, holderName, isDefault)
+                    BiometricAuthHelper.authenticateOrRun(
+                        context = context,
+                        enabled = biometricEnabled,
+                        title = trLocale(locale, "Xác nhận thêm thẻ thanh toán", "Add Payment Card"),
+                        subtitle = trLocale(
+                            locale,
+                            "Xác thực để liên kết thẻ $brand •••• $last4",
+                            "Verify to link card $brand •••• $last4"
+                        ),
+                        onSuccess = { viewModel.addPaymentCard(brand, last4, holderName, isDefault) },
+                        onError = { biometricError = it }
+                    )
                 },
                 onDismiss = { showAddDialog = false }
+            )
+        }
+
+        (biometricError ?: uiState.errorMessage)?.let { error ->
+            ErrorDialog(
+                message = error,
+                onDismiss = {
+                    biometricError = null
+                    viewModel.clearError()
+                }
             )
         }
     }
@@ -172,7 +233,7 @@ internal fun PaymentCardItem(
                                     .padding(horizontal = 6.dp, vertical = 2.dp)
                             ) {
                                 Text(
-                                    text = "Mặc định",
+                                    text = tr("Mặc định", "Default"),
                                     style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                                     color = MaterialTheme.colorScheme.onPrimaryContainer
                                 )
@@ -191,11 +252,11 @@ internal fun PaymentCardItem(
             Row {
                 if (!card.isDefault) {
                     IconButton(onClick = onSetDefault) {
-                        Icon(Icons.Default.Star, contentDescription = "Đặt mặc định", tint = Color.Gray)
+                        Icon(Icons.Default.Star, contentDescription = tr("Đặt mặc định", "Set as default"), tint = Color.Gray)
                     }
                 }
                 IconButton(onClick = onDelete) {
-                    Icon(Icons.Default.Delete, contentDescription = "Xóa thẻ", tint = MaterialTheme.colorScheme.error)
+                    Icon(Icons.Default.Delete, contentDescription = tr("Xóa thẻ", "Delete card"), tint = MaterialTheme.colorScheme.error)
                 }
             }
         }
@@ -214,10 +275,10 @@ internal fun AddVirtualCardDialog(
 
     AlertDialog(
         onDismissRequest = onDismiss,
-        title = { Text("Thêm thẻ thanh toán ảo (Demo)") },
+        title = { Text(tr("Thêm thẻ thanh toán ảo (Demo)", "Add Virtual Card (Demo)")) },
         text = {
             Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
-                Text(text = "Loại thẻ:", style = MaterialTheme.typography.labelMedium)
+                Text(text = tr("Loại thẻ:", "Card network:"), style = MaterialTheme.typography.labelMedium)
                 Row(
                     modifier = Modifier.horizontalScroll(rememberScrollState()),
                     horizontalArrangement = Arrangement.spacedBy(8.dp)
@@ -238,7 +299,7 @@ internal fun AddVirtualCardDialog(
                             last4 = input
                         }
                     },
-                    label = { Text("4 số cuối của thẻ") },
+                    label = { Text(tr("4 số cuối của thẻ", "Last 4 digits")) },
                     keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Number),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -247,7 +308,7 @@ internal fun AddVirtualCardDialog(
                 OutlinedTextField(
                     value = holderName,
                     onValueChange = { holderName = it.uppercase() },
-                    label = { Text("Tên chủ thẻ (không dấu)") },
+                    label = { Text(tr("Tên chủ thẻ (không dấu)", "Cardholder name")) },
                     keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Characters),
                     singleLine = true,
                     modifier = Modifier.fillMaxWidth()
@@ -255,7 +316,7 @@ internal fun AddVirtualCardDialog(
 
                 Row(verticalAlignment = Alignment.CenterVertically) {
                     Checkbox(checked = isDefault, onCheckedChange = { isDefault = it })
-                    Text(text = "Đặt làm thẻ mặc định", style = MaterialTheme.typography.bodyMedium)
+                    Text(text = tr("Đặt làm thẻ mặc định", "Set as default card"), style = MaterialTheme.typography.bodyMedium)
                 }
 
                 OutlinedButton(
@@ -267,7 +328,7 @@ internal fun AddVirtualCardDialog(
                     },
                     modifier = Modifier.fillMaxWidth()
                 ) {
-                    Text("Tạo nhanh thẻ Demo (Visa •••• 4242)")
+                    Text(tr("Tạo nhanh thẻ Demo (Visa •••• 4242)", "Quick Demo Card (Visa •••• 4242)"))
                 }
             }
         },
@@ -276,12 +337,12 @@ internal fun AddVirtualCardDialog(
                 onClick = { onConfirm(brand, last4, holderName, isDefault) },
                 enabled = last4.length == 4 && holderName.isNotBlank()
             ) {
-                Text("Lưu thẻ")
+                Text(tr("Lưu thẻ", "Save Card"))
             }
         },
         dismissButton = {
             TextButton(onClick = onDismiss) {
-                Text("Hủy")
+                Text(tr("Hủy", "Cancel"))
             }
         }
     )

@@ -24,6 +24,7 @@ class PreferencesDataStore @Inject constructor(
         val KEY_REMINDER_ENABLED = booleanPreferencesKey("reminder_enabled")
         val KEY_REMINDER_MINUTES = intPreferencesKey("reminder_minutes")
         val KEY_FIRST_LAUNCH = booleanPreferencesKey("is_first_launch")
+        val KEY_BIOMETRIC_ENABLED = booleanPreferencesKey("biometric_enabled")
     }
 
     val themeMode: Flow<String> = dataStore.data.map { it[KEY_THEME] ?: "SYSTEM" }
@@ -65,6 +66,11 @@ class PreferencesDataStore @Inject constructor(
     val isFirstLaunch: Flow<Boolean> = dataStore.data.map { it[KEY_FIRST_LAUNCH] ?: true }
     suspend fun setFirstLaunchCompleted() {
         dataStore.edit { it[KEY_FIRST_LAUNCH] = false }
+    }
+
+    val biometricEnabled: Flow<Boolean> = dataStore.data.map { it[KEY_BIOMETRIC_ENABLED] ?: true }
+    suspend fun setBiometricEnabled(enabled: Boolean) {
+        dataStore.edit { it[KEY_BIOMETRIC_ENABLED] = enabled }
     }
 
     suspend fun clearSessionData() {

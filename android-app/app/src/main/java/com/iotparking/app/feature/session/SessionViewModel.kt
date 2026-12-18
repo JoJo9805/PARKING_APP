@@ -38,6 +38,7 @@ data class SessionUiState(
     val exitRequestRemainingSeconds: Long = 0L,
     val isWaitingAtExitGate: Boolean = false,
     val autoExitSuccessMessage: String? = null,
+    val completedSessionIdForInvoice: String? = null,
     val isLoading: Boolean = false,
     val errorMessage: String? = null
 )
@@ -58,6 +59,9 @@ class SessionViewModel @Inject constructor(
     val uiState: StateFlow<SessionUiState> = _uiState.asStateFlow()
     private var lotObserverJob: Job? = null
     private var observedLotId: String? = null
+    private var lastReconciledClosedSessionId: String? = null
+    private var lastObservedActiveSessionId: String? = null
+    private var lastNavigatedCompletedSessionId: String? = null
 
     init {
         observeSession()
@@ -75,8 +79,12 @@ class SessionViewModel @Inject constructor(
                     .map { it?.uid }
                     .distinctUntilChanged()
                     .flatMapLatest { uid ->
-                        if (uid == null) flowOf(null)
-                        else sessionRepository.getActiveSessionStream(uid)
+                        if (uid == null) {
+                            lastObservedActiveSessionId = null
+                            flowOf(null)
+                        } else {
+                            sessionRepository.getActiveSessionStream(uid)
+                        }
                     }
                     .collect { session ->
                         handleSessionUpdate(session)
@@ -86,25 +94,52 @@ class SessionViewModel @Inject constructor(
     }
 
     private suspend fun handleSessionUpdate(session: Session?) {
-        if (session == null) {
+        if (session == null || session.status != SessionStatus.ACTIVE) {
+            val completedIdForInvoice = when {
+                session != null && session.status == SessionStatus.COMPLETED -> session.id
+                session == null && authRepository.currentUserId != null -> lastObservedActiveSessionId
+                else -> null
+            }?.takeIf { it != lastNavigatedCompletedSessionId }
+            lastObservedActiveSessionId = null
+            if (completedIdForInvoice != null) {
+                lastNavigatedCompletedSessionId = completedIdForInvoice
+            }
+
             lotObserverJob?.cancel()
             lotObserverJob = null
             observedLotId = null
-            _uiState.update {
-                it.copy(
-                    session = null,
-                    lot = null,
-                    feeResult = null,
-                    elapsedSeconds = 0L,
-                    plannedRemainingMinutes = null,
-                    isExitRequestActive = false,
-                    exitRequestRemainingSeconds = 0L,
-                    isWaitingAtExitGate = false
-                )
+            _uiState.update { state ->
+                if (session == null) {
+                    state.copy(
+                        session = null,
+                        lot = null,
+                        feeResult = null,
+                        elapsedSeconds = 0L,
+                        plannedRemainingMinutes = null,
+                        isExitRequestActive = false,
+                        exitRequestRemainingSeconds = 0L,
+                        isWaitingAtExitGate = false,
+                        completedSessionIdForInvoice = completedIdForInvoice ?: state.completedSessionIdForInvoice
+                    )
+                } else {
+                    state.copy(
+                        session = session,
+                        isExitRequestActive = false,
+                        exitRequestRemainingSeconds = 0L,
+                        isWaitingAtExitGate = false,
+                        completedSessionIdForInvoice = completedIdForInvoice ?: state.completedSessionIdForInvoice
+                    )
+                }
             }
-            ongoingSessionNotifier.reconcile()
+            ongoingSessionNotifier.markSessionClosed(session?.id ?: completedIdForInvoice)
+            if (session == null || lastReconciledClosedSessionId != session.id) {
+                lastReconciledClosedSessionId = session?.id
+                ongoingSessionNotifier.reconcile()
+            }
             return
         }
+        lastReconciledClosedSessionId = null
+        lastObservedActiveSessionId = session.id
 
         val serverNow = timeOffsetProvider.serverNow()
         val exitRemSec = computeExitRemainingSeconds(session, serverNow)
@@ -140,7 +175,7 @@ class SessionViewModel @Inject constructor(
     }
 
     private fun computeExitRemainingSeconds(session: Session?, serverNowMs: Long): Long {
-        if (session == null || !session.exitRequested) return 0L
+        if (session == null || session.status != SessionStatus.ACTIVE || !session.exitRequested) return 0L
         val exp = session.exitRequestExpiresAt ?: return 0L
         return if (exp > serverNowMs) ((exp - serverNowMs) / 1000L) else 0L
     }
@@ -149,7 +184,7 @@ class SessionViewModel @Inject constructor(
         viewModelScope.launch {
             while (true) {
                 val session = _uiState.value.session
-                if (session != null) {
+                if (session != null && session.status == SessionStatus.ACTIVE) {
                     val serverNow = timeOffsetProvider.serverNow()
                     val elapsedMs = (serverNow - session.entryTime).coerceAtLeast(0L)
                     val elapsedSec = elapsedMs / 1000
@@ -249,17 +284,32 @@ class SessionViewModel @Inject constructor(
                 val data = result.getOrNull()
                 val autoOpenedGate = (data?.get("autoOpenedGate") as? Boolean) == true
                 if (autoOpenedGate) {
-                    val fee = (data?.get("fee") as? Number)?.toLong()
-                    val feeLine = if (fee != null) "\nPhí đỗ xe: ${fee}đ." else ""
-                    ongoingSessionNotifier.cancel()
-                    ongoingSessionNotifier.reconcile()
+                    lotObserverJob?.cancel()
+                    lotObserverJob = null
+                    observedLotId = null
+                    lastReconciledClosedSessionId = session.id
+                    lastObservedActiveSessionId = null
+                    lastNavigatedCompletedSessionId = session.id
                     _uiState.update {
                         it.copy(
                             isLoading = false,
+                            session = session.copy(
+                                status = SessionStatus.COMPLETED,
+                                exitRequested = false,
+                                exitRequestExpiresAt = null,
+                                waitingAtExitGate = false,
+                                waitingAtExitGateAt = null
+                            ),
+                            isExitRequestActive = false,
+                            exitRequestRemainingSeconds = 0L,
                             isWaitingAtExitGate = false,
-                            autoExitSuccessMessage = "Đã xác nhận ra bãi và tự động mở barie Cổng RA!$feeLine"
+                            autoExitSuccessMessage = null,
+                            completedSessionIdForInvoice = session.id
                         )
                     }
+                    ongoingSessionNotifier.markSessionClosed(session.id)
+                    ongoingSessionNotifier.cancel()
+                    ongoingSessionNotifier.reconcile()
                 } else {
                     val expiresAtMs = (data?.get("exitRequestExpiresAtMs") as? Number)?.toLong()
                         ?: (timeOffsetProvider.serverNow() + 5 * 60 * 1000L)
@@ -324,6 +374,10 @@ class SessionViewModel @Inject constructor(
 
     fun clearAutoExitSuccess() {
         _uiState.update { it.copy(autoExitSuccessMessage = null) }
+    }
+
+    fun consumeCompletedSessionNavigation() {
+        _uiState.update { it.copy(completedSessionIdForInvoice = null) }
     }
 }
 

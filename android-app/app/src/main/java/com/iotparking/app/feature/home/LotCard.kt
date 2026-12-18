@@ -37,6 +37,7 @@ import com.iotparking.app.core.designsystem.theme.SlotAvailable
 import com.iotparking.app.core.designsystem.theme.SlotOccupied
 import com.iotparking.app.core.designsystem.theme.WarningAmber
 import com.iotparking.app.core.domain.model.Lot
+import com.iotparking.app.core.i18n.tr
 
 @Composable
 fun LotCard(
@@ -128,7 +129,10 @@ fun LotCard(
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = "Còn ${lot.availableSlots}/${lot.totalSlots} chỗ",
+                        text = tr(
+                            "Còn ${lot.availableSlots}/${lot.totalSlots} chỗ",
+                            "${lot.availableSlots}/${lot.totalSlots} slots left"
+                        ),
                         style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                         color = slotColor
                     )
@@ -139,7 +143,7 @@ fun LotCard(
                     if (lot.hasRoof) {
                         Icon(
                             imageVector = Icons.Default.Roofing,
-                            contentDescription = "Mái che",
+                            contentDescription = tr("Mái che", "Covered"),
                             tint = MaterialTheme.colorScheme.onSurfaceVariant,
                             modifier = Modifier.size(18.dp)
                         )
@@ -148,7 +152,7 @@ fun LotCard(
                     if (lot.hasEv) {
                         Icon(
                             imageVector = Icons.Default.ElectricCar,
-                            contentDescription = "Sạc EV",
+                            contentDescription = tr("Sạc EV", "EV Charging"),
                             tint = MaterialTheme.colorScheme.primary,
                             modifier = Modifier.size(18.dp)
                         )
@@ -158,7 +162,7 @@ fun LotCard(
 
                 // Price
                 Text(
-                    text = "${lot.pricePerBlock}đ / ${lot.blockMinutes}p",
+                    text = tr("${lot.pricePerBlock}đ / ${lot.blockMinutes}p", "${lot.pricePerBlock}đ / ${lot.blockMinutes}m"),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                     color = MaterialTheme.colorScheme.primary
                 )

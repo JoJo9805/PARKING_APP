@@ -45,6 +45,9 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import com.iotparking.app.R
 import com.iotparking.app.core.designsystem.component.EmptyState
 import com.iotparking.app.core.designsystem.theme.SuccessGreen
+import com.iotparking.app.core.i18n.LocalAppLocale
+import com.iotparking.app.core.i18n.tr
+import com.iotparking.app.core.i18n.trLocale
 import java.text.SimpleDateFormat
 import java.util.Date
 import java.util.Locale
@@ -58,6 +61,7 @@ fun InvoiceDetailScreen(
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
     val session = uiState.selectedSession
     val context = LocalContext.current
+    val locale = LocalAppLocale.current
 
     Scaffold(
         topBar = {
@@ -71,16 +75,21 @@ fun InvoiceDetailScreen(
                 actions = {
                     if (session != null) {
                         IconButton(onClick = {
+                            val amount = session.amountCharged ?: session.fee ?: 0L
+                            val shareText = trLocale(
+                                locale,
+                                "Hóa đơn đỗ xe IOT Parking\nMã HĐ: INV-${session.id.take(8).uppercase()}\nBãi: ${session.lotName}\nBiển số: ${session.plateDisplay}\nTổng thu: ${amount}đ",
+                                "IOT Parking Receipt\nInvoice: INV-${session.id.take(8).uppercase()}\nLot: ${session.lotName}\nPlate: ${session.plateDisplay}\nTotal: ${amount}đ"
+                            )
                             val shareIntent = Intent(Intent.ACTION_SEND).apply {
                                 type = "text/plain"
-                                putExtra(
-                                    Intent.EXTRA_TEXT,
-                                    "Hóa đơn đỗ xe IOT Parking\nMã HĐ: INV-${session.id.take(8).uppercase()}\nBãi: ${session.lotName}\nBiển số: ${session.plateDisplay}\nTổng thu: ${session.amountCharged ?: session.fee ?: 0L}đ"
-                                )
+                                putExtra(Intent.EXTRA_TEXT, shareText)
                             }
-                            context.startActivity(Intent.createChooser(shareIntent, "Chia sẻ hóa đơn"))
+                            context.startActivity(
+                                Intent.createChooser(shareIntent, trLocale(locale, "Chia sẻ hóa đơn", "Share receipt"))
+                            )
                         }) {
-                            Icon(Icons.Default.Share, contentDescription = "Chia sẻ hóa đơn")
+                            Icon(Icons.Default.Share, contentDescription = tr("Chia sẻ hóa đơn", "Share receipt"))
                         }
                     }
                 }
@@ -93,8 +102,8 @@ fun InvoiceDetailScreen(
             }
         } else if (session == null) {
             EmptyState(
-                title = "Không tìm thấy hóa đơn",
-                description = "Hóa đơn phiên đỗ xe này không tồn tại.",
+                title = tr("Không tìm thấy hóa đơn", "Invoice Not Found"),
+                description = tr("Hóa đơn phiên đỗ xe này không tồn tại.", "This parking invoice could not be found."),
                 modifier = Modifier
                     .fillMaxSize()
                     .padding(paddingValues)
@@ -102,7 +111,7 @@ fun InvoiceDetailScreen(
         } else {
             val sdf = SimpleDateFormat("dd/MM/yyyy HH:mm:ss", Locale.getDefault())
             val entryTimeStr = sdf.format(Date(session.entryTime))
-            val exitTimeStr = session.exitTime?.let { sdf.format(Date(it)) } ?: "Chưa kết thúc"
+            val exitTimeStr = session.exitTime?.let { sdf.format(Date(it)) } ?: tr("Chưa kết thúc", "In progress")
             val invoiceNo = "INV-${session.id.take(8).uppercase()}"
 
             Column(
@@ -133,7 +142,7 @@ fun InvoiceDetailScreen(
                         )
                         Spacer(modifier = Modifier.height(8.dp))
                         Text(
-                            text = "THANH TOÁN THÀNH CÔNG",
+                            text = tr("THANH TOÁN THÀNH CÔNG", "PAYMENT SUCCESSFUL"),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = SuccessGreen
                         )
@@ -162,17 +171,19 @@ fun InvoiceDetailScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Thông tin lượt đỗ xe",
+                            text = tr("Thông tin lượt đỗ xe", "Session Details"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        InvoiceRow(label = "Bãi đỗ", value = session.lotName)
-                        InvoiceRow(label = "Biển số xe", value = session.plateDisplay)
-                        InvoiceRow(label = "Vị trí ô đỗ", value = session.actualSlotId ?: session.assignedSlotId ?: "A1")
-                        InvoiceRow(label = "Thời gian vào", value = entryTimeStr)
-                        InvoiceRow(label = "Thời gian ra", value = exitTimeStr)
-                        InvoiceRow(label = "Tổng thời gian", value = "${session.durationMin ?: 0} phút")
+                        InvoiceRow(label = tr("Bãi đỗ", "Parking lot"), value = session.lotName)
+                        InvoiceRow(label = tr("Biển số xe", "License plate"), value = session.plateDisplay)
+                        InvoiceRow(label = tr("Thời gian vào", "Entry time"), value = entryTimeStr)
+                        InvoiceRow(label = tr("Thời gian ra", "Exit time"), value = exitTimeStr)
+                        InvoiceRow(
+                            label = tr("Tổng thời gian", "Duration"),
+                            value = tr("${session.durationMin ?: 0} phút", "${session.durationMin ?: 0} min")
+                        )
                     }
                 }
 
@@ -186,16 +197,16 @@ fun InvoiceDetailScreen(
                 ) {
                     Column(modifier = Modifier.padding(16.dp)) {
                         Text(
-                            text = "Chi tiết cước phí",
+                            text = tr("Chi tiết cước phí", "Fee Breakdown"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                         )
                         Spacer(modifier = Modifier.height(12.dp))
 
-                        InvoiceRow(label = "Phí đỗ gốc", value = "${session.fee ?: 0L}đ")
+                        InvoiceRow(label = tr("Phí đỗ gốc", "Base parking fee"), value = "${session.fee ?: 0L}đ")
 
                         if ((session.depositApplied ?: 0L) > 0L) {
                             InvoiceRow(
-                                label = "Khấu trừ tiền cọc đã nộp",
+                                label = tr("Khấu trừ tiền cọc đã nộp", "Deposit applied"),
                                 value = "-${session.depositApplied}đ",
                                 valueColor = MaterialTheme.colorScheme.primary
                             )
@@ -203,7 +214,7 @@ fun InvoiceDetailScreen(
 
                         if ((session.depositRefund ?: 0L) > 0L) {
                             InvoiceRow(
-                                label = "Hoàn cọc dư:",
+                                label = tr("Hoàn cọc dư:", "Deposit refund:"),
                                 value = "+${session.depositRefund}đ",
                                 valueColor = SuccessGreen
                             )
@@ -214,7 +225,7 @@ fun InvoiceDetailScreen(
                         Spacer(modifier = Modifier.height(8.dp))
 
                         InvoiceRow(
-                            label = "Tổng số tiền thực thu",
+                            label = tr("Tổng số tiền thực thu", "Total charged"),
                             value = "${session.amountCharged ?: session.fee ?: 0L}đ",
                             isBold = true,
                             valueColor = MaterialTheme.colorScheme.primary

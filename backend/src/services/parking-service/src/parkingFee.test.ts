@@ -21,4 +21,12 @@ describe("calculateParkingFee", () => {
       depositRefund: 2_000,
     });
   });
+
+  it("charges one full block for a 1-minute stay when grace period is 0", () => {
+    expect(calculateParkingFee(1, 0, 60, 20_000, 0)).toEqual({
+      fee: 20_000,
+      amountCharged: 20_000,
+      depositRefund: 0,
+    });
+  });
 });

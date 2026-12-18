@@ -42,6 +42,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,11 @@ import com.iotparking.app.core.designsystem.component.ErrorDialog
 import com.iotparking.app.core.designsystem.component.LoadingOverlay
 import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.domain.model.PaymentMethod
+import com.iotparking.app.core.i18n.LocalAppLocale
+import com.iotparking.app.core.i18n.tr
+import com.iotparking.app.core.i18n.trLocale
+import com.iotparking.app.core.security.BiometricAuthHelper
+import com.iotparking.app.core.security.LocalBiometricEnabled
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -60,8 +66,12 @@ fun WalletScreen(
     viewModel: WalletViewModel
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val biometricEnabled = LocalBiometricEnabled.current
+    val locale = LocalAppLocale.current
     val snackbarHostState = remember { SnackbarHostState() }
     var showAddDialog by remember { mutableStateOf(false) }
+    var biometricError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uiState.successMessage) {
         uiState.successMessage?.let { msg ->
@@ -81,7 +91,7 @@ fun WalletScreen(
                 onClick = { showAddDialog = true },
                 containerColor = MaterialTheme.colorScheme.primary
             ) {
-                Icon(Icons.Default.Add, contentDescription = "Thêm thẻ ảo", tint = Color.White)
+                Icon(Icons.Default.Add, contentDescription = tr("Thêm thẻ ảo", "Add virtual card"), tint = Color.White)
             }
         },
         snackbarHost = { SnackbarHost(snackbarHostState) }
@@ -120,7 +130,10 @@ fun WalletScreen(
                         )
                         Spacer(modifier = Modifier.width(10.dp))
                         Text(
-                            text = "Chế độ Demo: Thẻ thanh toán ảo dùng để minh họa liên kết phương thức thanh toán tự động khi ra bãi, không phát sinh giao dịch thật.",
+                            text = tr(
+                                "Chế độ Demo: Thẻ thanh toán ảo dùng để minh họa liên kết phương thức thanh toán tự động khi ra bãi, không phát sinh giao dịch thật.",
+                                "Demo Mode: Virtual payment cards demonstrate automatic exit billing with no real monetary transactions."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onPrimaryContainer
                         )
@@ -130,7 +143,10 @@ fun WalletScreen(
 
             item {
                 Text(
-                    text = "Danh sách thẻ liên kết (${uiState.paymentMethods.size})",
+                    text = tr(
+                        "Danh sách thẻ liên kết (${uiState.paymentMethods.size})",
+                        "Linked Cards (${uiState.paymentMethods.size})"
+                    ),
                     style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                 )
             }
@@ -138,13 +154,16 @@ fun WalletScreen(
             if (uiState.paymentMethods.isEmpty()) {
                 item {
                     EmptyState(
-                        title = "Chưa liên kết thẻ thanh toán ảo",
-                        description = "Thêm thẻ thanh toán ảo để demo tính năng thanh toán tự động khi ra bãi.",
+                        title = tr("Chưa liên kết thẻ thanh toán ảo", "No Virtual Cards Linked"),
+                        description = tr(
+                            "Thêm thẻ thanh toán ảo để demo tính năng thanh toán tự động khi ra bãi.",
+                            "Add a virtual payment card to demo automatic exit checkout."
+                        ),
                         icon = Icons.Default.CreditCard,
                         modifier = Modifier.padding(vertical = 16.dp),
                         action = {
                             ParkingPrimaryButton(
-                                text = "Thêm thẻ ảo ngay",
+                                text = tr("Thêm thẻ ảo ngay", "Add Virtual Card"),
                                 onClick = { showAddDialog = true },
                                 modifier = Modifier.width(200.dp)
                             )
@@ -155,8 +174,34 @@ fun WalletScreen(
                 items(uiState.paymentMethods, key = { it.id }) { card ->
                     PaymentCardItem(
                         card = card,
-                        onSetDefault = { viewModel.setDefaultPaymentCard(card.id) },
-                        onDelete = { viewModel.deletePaymentCard(card.id) }
+                        onSetDefault = {
+                            BiometricAuthHelper.authenticateOrRun(
+                                context = context,
+                                enabled = biometricEnabled,
+                                title = trLocale(locale, "Xác nhận đổi thẻ mặc định", "Change Default Card"),
+                                subtitle = trLocale(
+                                    locale,
+                                    "Xác thực để đặt ${card.brand} •••• ${card.last4} làm mặc định",
+                                    "Verify to set ${card.brand} •••• ${card.last4} as default"
+                                ),
+                                onSuccess = { viewModel.setDefaultPaymentCard(card.id) },
+                                onError = { biometricError = it }
+                            )
+                        },
+                        onDelete = {
+                            BiometricAuthHelper.authenticateOrRun(
+                                context = context,
+                                enabled = biometricEnabled,
+                                title = trLocale(locale, "Xác nhận xóa thẻ thanh toán", "Delete Payment Card"),
+                                subtitle = trLocale(
+                                    locale,
+                                    "Xác thực để xóa thẻ ${card.brand} •••• ${card.last4}",
+                                    "Verify to delete card ${card.brand} •••• ${card.last4}"
+                                ),
+                                onSuccess = { viewModel.deletePaymentCard(card.id) },
+                                onError = { biometricError = it }
+                            )
+                        }
                     )
                 }
             }
@@ -170,7 +215,18 @@ fun WalletScreen(
             AddVirtualCardDialog(
                 onConfirm = { brand, last4, holderName, isDefault ->
                     showAddDialog = false
-                    viewModel.addPaymentCard(brand, last4, holderName, isDefault)
+                    BiometricAuthHelper.authenticateOrRun(
+                        context = context,
+                        enabled = biometricEnabled,
+                        title = trLocale(locale, "Xác nhận thêm thẻ thanh toán", "Add Payment Card"),
+                        subtitle = trLocale(
+                            locale,
+                            "Xác thực để liên kết thẻ $brand •••• $last4",
+                            "Verify to link card $brand •••• $last4"
+                        ),
+                        onSuccess = { viewModel.addPaymentCard(brand, last4, holderName, isDefault) },
+                        onError = { biometricError = it }
+                    )
                 },
                 onDismiss = { showAddDialog = false }
             )
@@ -178,10 +234,13 @@ fun WalletScreen(
 
         LoadingOverlay(isLoading = uiState.isLoading)
 
-        uiState.errorMessage?.let { error ->
+        (biometricError ?: uiState.errorMessage)?.let { error ->
             ErrorDialog(
                 message = error,
-                onDismiss = viewModel::clearError
+                onDismiss = {
+                    biometricError = null
+                    viewModel.clearError()
+                }
             )
         }
     }
@@ -220,7 +279,11 @@ private fun VirtualCardPreviewBanner(card: PaymentMethod) {
                         .padding(horizontal = 10.dp, vertical = 4.dp)
                 ) {
                     Text(
-                        text = if (card.isDefault) "THẺ ẢO DEMO • MẶC ĐỊNH" else "THẺ ẢO DEMO",
+                        text = if (card.isDefault) {
+                            tr("THẺ ẢO DEMO • MẶC ĐỊNH", "DEMO CARD • DEFAULT")
+                        } else {
+                            tr("THẺ ẢO DEMO", "DEMO CARD")
+                        },
                         style = MaterialTheme.typography.labelSmall.copy(fontWeight = FontWeight.Bold),
                         color = Color.White
                     )
@@ -247,7 +310,7 @@ private fun VirtualCardPreviewBanner(card: PaymentMethod) {
             ) {
                 Column {
                     Text(
-                        text = "CHỦ THẺ",
+                        text = tr("CHỦ THẺ", "CARDHOLDER"),
                         style = MaterialTheme.typography.labelSmall,
                         color = Color.White.copy(alpha = 0.75f)
                     )

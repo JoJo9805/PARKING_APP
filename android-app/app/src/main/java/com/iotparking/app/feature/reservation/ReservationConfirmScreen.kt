@@ -44,6 +44,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
@@ -53,6 +54,11 @@ import com.iotparking.app.core.designsystem.component.ErrorDialog
 import com.iotparking.app.core.designsystem.component.LoadingOverlay
 import com.iotparking.app.core.designsystem.component.ParkingPrimaryButton
 import com.iotparking.app.core.designsystem.theme.WarningAmber
+import com.iotparking.app.core.i18n.LocalAppLocale
+import com.iotparking.app.core.i18n.tr
+import com.iotparking.app.core.i18n.trLocale
+import com.iotparking.app.core.security.BiometricAuthHelper
+import com.iotparking.app.core.security.LocalBiometricEnabled
 
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -64,11 +70,15 @@ fun ReservationConfirmScreen(
     onNavigateToAddVehicle: () -> Unit
 ) {
     val uiState by viewModel.uiState.collectAsStateWithLifecycle()
+    val context = LocalContext.current
+    val biometricEnabled = LocalBiometricEnabled.current
+    val locale = LocalAppLocale.current
     val lot = uiState.lot
     val isSelectedSlotUnavailable = !uiState.autoAssignSlot && uiState.selectedSlot == null && uiState.slots.isNotEmpty()
     val canConfirm = uiState.selectedVehicle != null && (uiState.autoAssignSlot || uiState.selectedSlot != null)
 
     var vehicleDropdownExpanded by remember { mutableStateOf(false) }
+    var biometricError by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(uiState.successReservationId) {
         uiState.successReservationId?.let { resId ->
@@ -97,17 +107,33 @@ fun ReservationConfirmScreen(
                 Column(modifier = Modifier.padding(16.dp)) {
                     if (isSelectedSlotUnavailable) {
                         Text(
-                            text = "Ô đỗ đã chọn hiện không còn trống, vui lòng quay lại chọn ô khác.",
+                            text = tr(
+                                "Ô đỗ đã chọn hiện không còn trống, vui lòng quay lại chọn ô khác.",
+                                "The selected slot is no longer available. Please choose another."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.error,
                             modifier = Modifier.padding(bottom = 8.dp)
                         )
                     }
                     ParkingPrimaryButton(
-                        text = "Xác nhận & Giữ chỗ",
+                        text = tr("Xác nhận & Giữ chỗ", "Confirm Reservation"),
                         enabled = canConfirm,
                         isLoading = uiState.isLoading,
-                        onClick = viewModel::confirmReservation
+                        onClick = {
+                            BiometricAuthHelper.authenticateOrRun(
+                                context = context,
+                                enabled = biometricEnabled,
+                                title = trLocale(locale, "Xác nhận thanh toán cọc", "Confirm Reservation"),
+                                subtitle = trLocale(
+                                    locale,
+                                    "Xác thực để giữ chỗ tại ${lot?.name.orEmpty()}",
+                                    "Verify biometrics to reserve at ${lot?.name.orEmpty()}"
+                                ),
+                                onSuccess = viewModel::confirmReservation,
+                                onError = { biometricError = it }
+                            )
+                        }
                     )
                 }
             }
@@ -128,7 +154,7 @@ fun ReservationConfirmScreen(
             ) {
                 Column(modifier = Modifier.padding(16.dp)) {
                     Text(
-                        text = "Thông tin đặt chỗ",
+                        text = tr("Thông tin đặt chỗ", "Reservation Summary"),
                         style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold)
                     )
                     Spacer(modifier = Modifier.height(12.dp))
@@ -137,7 +163,7 @@ fun ReservationConfirmScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Bãi đỗ:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(text = tr("Bãi đỗ:", "Parking lot:"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(text = lot?.name ?: "", fontWeight = FontWeight.Bold)
                     }
 
@@ -147,13 +173,13 @@ fun ReservationConfirmScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Vị trí ô đỗ:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(text = tr("Vị trí ô đỗ:", "Slot:"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
                             text = when {
-                                uiState.autoAssignSlot -> "Hệ thống tự gán"
+                                uiState.autoAssignSlot -> tr("Hệ thống tự gán", "Auto-assigned")
                                 uiState.selectedSlot != null -> uiState.selectedSlot!!.id
-                                uiState.slots.isNotEmpty() -> "Không còn trống"
-                                else -> "Đang tải..."
+                                uiState.slots.isNotEmpty() -> tr("Không còn trống", "Unavailable")
+                                else -> tr("Đang tải...", "Loading...")
                             },
                             fontWeight = FontWeight.Bold,
                             color = if (isSelectedSlotUnavailable) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary
@@ -166,8 +192,11 @@ fun ReservationConfirmScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Thời gian giữ chỗ:", color = MaterialTheme.colorScheme.onSurfaceVariant)
-                        Text(text = "${lot?.holdDurationMinutes ?: 15} phút", fontWeight = FontWeight.Bold)
+                        Text(text = tr("Thời gian giữ chỗ:", "Hold duration:"), color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(
+                            text = tr("${lot?.holdDurationMinutes ?: 15} phút", "${lot?.holdDurationMinutes ?: 15} min"),
+                            fontWeight = FontWeight.Bold
+                        )
                     }
 
                     Spacer(modifier = Modifier.height(8.dp))
@@ -176,9 +205,9 @@ fun ReservationConfirmScreen(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween
                     ) {
-                        Text(text = "Phí giữ chỗ:", color = MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text(text = tr("Phí giữ chỗ:", "Reservation fee:"), color = MaterialTheme.colorScheme.onSurfaceVariant)
                         Text(
-                            text = "Miễn phí",
+                            text = tr("Miễn phí", "Free"),
                             style = MaterialTheme.typography.titleMedium.copy(fontWeight = FontWeight.Bold),
                             color = MaterialTheme.colorScheme.primary
                         )
@@ -190,7 +219,7 @@ fun ReservationConfirmScreen(
 
             // Chọn phương tiện
             Text(
-                text = "Chọn phương tiện đến đỗ:",
+                text = tr("Chọn phương tiện đến đỗ:", "Select vehicle:"),
                 style = MaterialTheme.typography.titleSmall
             )
             Spacer(modifier = Modifier.height(8.dp))
@@ -209,8 +238,8 @@ fun ReservationConfirmScreen(
                         Icon(Icons.Default.DirectionsCar, contentDescription = null, tint = MaterialTheme.colorScheme.primary)
                         Spacer(modifier = Modifier.width(12.dp))
                         Column {
-                            Text(text = "Bạn chưa có phương tiện nào", fontWeight = FontWeight.Bold)
-                            Text(text = "Chạm vào đây để thêm phương tiện", style = MaterialTheme.typography.bodySmall)
+                            Text(text = tr("Bạn chưa có phương tiện nào", "No vehicles added yet"), fontWeight = FontWeight.Bold)
+                            Text(text = tr("Chạm vào đây để thêm phương tiện", "Tap here to add a vehicle"), style = MaterialTheme.typography.bodySmall)
                         }
                     }
                 }
@@ -220,7 +249,8 @@ fun ReservationConfirmScreen(
                     onExpandedChange = { vehicleDropdownExpanded = !vehicleDropdownExpanded }
                 ) {
                     OutlinedTextField(
-                        value = uiState.selectedVehicle?.let { "${it.plateDisplay} (${it.nickname})" } ?: "Chọn xe",
+                        value = uiState.selectedVehicle?.let { "${it.plateDisplay} (${it.nickname})" }
+                            ?: tr("Chọn xe", "Select vehicle"),
                         onValueChange = {},
                         readOnly = true,
                         trailingIcon = { ExposedDropdownMenuDefaults.TrailingIcon(expanded = vehicleDropdownExpanded) },
@@ -278,15 +308,21 @@ fun ReservationConfirmScreen(
                                 text = if (linkedCard != null) {
                                     "${linkedCard.brand} •••• ${linkedCard.last4}"
                                 } else {
-                                    "Chưa liên kết thẻ thanh toán ảo"
+                                    tr("Chưa liên kết thẻ thanh toán ảo", "No virtual payment card linked")
                                 },
                                 style = MaterialTheme.typography.titleSmall.copy(fontWeight = FontWeight.Bold)
                             )
                             Text(
                                 text = if (linkedCard != null) {
-                                    "Thẻ mặc định • Thanh toán tự động khi ra bãi (Demo)"
+                                    tr(
+                                        "Thẻ mặc định • Thanh toán tự động khi ra bãi (Demo)",
+                                        "Default card • Auto checkout on exit (Demo)"
+                                    )
                                 } else {
-                                    "Chạm để liên kết thẻ demo (không bắt buộc để đặt chỗ)"
+                                    tr(
+                                        "Chạm để liên kết thẻ demo (không bắt buộc để đặt chỗ)",
+                                        "Tap to link a demo card (optional for reservation)"
+                                    )
                                 },
                                 style = MaterialTheme.typography.bodySmall,
                                 color = MaterialTheme.colorScheme.onSurfaceVariant
@@ -295,7 +331,7 @@ fun ReservationConfirmScreen(
                     }
                     Icon(
                         imageVector = Icons.Default.ChevronRight,
-                        contentDescription = "Quản lý thẻ",
+                        contentDescription = tr("Quản lý thẻ", "Manage cards"),
                         tint = MaterialTheme.colorScheme.onSurfaceVariant
                     )
                 }
@@ -316,13 +352,17 @@ fun ReservationConfirmScreen(
                     Spacer(modifier = Modifier.width(10.dp))
                     Column {
                         Text(
-                            text = "Lưu ý quan trọng:",
+                            text = tr("Lưu ý quan trọng:", "Important Notes:"),
                             style = MaterialTheme.typography.labelMedium.copy(fontWeight = FontWeight.Bold),
                             color = WarningAmber
                         )
                         Spacer(modifier = Modifier.height(4.dp))
+                        val holdMins = lot?.holdDurationMinutes ?: 15
                         Text(
-                            text = "1. Hệ thống chỉ mở cổng và nhận diện giữ chỗ nếu đúng biển số xe đã chọn.\n2. Đặt chỗ hoàn toàn miễn phí và tự động giữ trong ${lot?.holdDurationMinutes ?: 15} phút.\n3. Phí đỗ xe sẽ được tính và thanh toán qua thẻ thanh toán ảo liên kết (Demo) khi xe ra bãi.",
+                            text = tr(
+                                "1. Hệ thống chỉ mở cổng và nhận diện giữ chỗ nếu đúng biển số xe đã chọn.\n2. Đặt chỗ hoàn toàn miễn phí và tự động giữ trong $holdMins phút.\n3. Phí đỗ xe sẽ được tính và thanh toán qua thẻ thanh toán ảo liên kết (Demo) khi xe ra bãi.",
+                                "1. The gate only recognizes your reservation with the exact selected license plate.\n2. Reservations are free and automatically held for $holdMins minutes.\n3. Parking fees are calculated and settled via your linked virtual card (Demo) upon exit."
+                            ),
                             style = MaterialTheme.typography.bodySmall,
                             color = MaterialTheme.colorScheme.onSurface
                         )
@@ -333,10 +373,13 @@ fun ReservationConfirmScreen(
 
         LoadingOverlay(isLoading = uiState.isLoading)
 
-        uiState.errorMessage?.let { error ->
+        (biometricError ?: uiState.errorMessage)?.let { error ->
             ErrorDialog(
                 message = error,
-                onDismiss = viewModel::clearError
+                onDismiss = {
+                    biometricError = null
+                    viewModel.clearError()
+                }
             )
         }
     }
